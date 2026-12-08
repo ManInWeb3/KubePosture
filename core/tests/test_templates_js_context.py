@@ -23,31 +23,50 @@ TEMPLATE_DIR = Path(settings.BASE_DIR) / "templates"
 # on*= handlers, hx-on*, hx-vals / hx-headers (JS/JSON), Alpine-style x-*/@*.
 _JS_ATTR = re.compile(
     r"""\s(on[a-z]+|hx-on[:\w-]*|hx-vals|hx-headers|x-[\w:-]+|@[\w.-]+)\s*=\s*("[^"]*"|'[^']*')""",
-    re.S,
+    re.S | re.I,
 )
-_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S)
+# HTML tag and attribute names are case-insensitive; `</script >` closes too.
+_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.S | re.I)
 # Literal ids passed by `{% include ... with hx_target="..." %}`; never user data.
 _ALLOWED = {("hx-headers", "{{ hx_target }}")}
 
 
-def _offenders() -> list[str]:
+def _scan(name: str, text: str) -> list[str]:
     out = []
-    for path in sorted(TEMPLATE_DIR.rglob("*.html")):
-        text = path.read_text()
-        for m in _JS_ATTR.finditer(text):
-            for var in re.findall(r"{{.*?}}", m.group(2)):
-                if (m.group(1), var) not in _ALLOWED:
-                    line = text[:m.start()].count("\n") + 1
-                    out.append(f"{path.name}:{line} {m.group(1)} {var}")
-        for m in _SCRIPT.finditer(text):
-            if "{{" in m.group(1):
+    for m in _JS_ATTR.finditer(text):
+        attr = m.group(1).lower()
+        for var in re.findall(r"{{.*?}}", m.group(2)):
+            if (attr, var) not in _ALLOWED:
                 line = text[:m.start()].count("\n") + 1
-                out.append(f"{path.name}:{line} <script> {{{{ … }}}}")
+                out.append(f"{name}:{line} {attr} {var}")
+    for m in _SCRIPT.finditer(text):
+        if "{{" in m.group(1):
+            line = text[:m.start()].count("\n") + 1
+            out.append(f"{name}:{line} <script> {{{{ … }}}}")
     return out
 
 
 def test_no_template_value_inside_inline_js():
-    assert _offenders() == []
+    offenders = []
+    for path in sorted(TEMPLATE_DIR.rglob("*.html")):
+        offenders += _scan(path.name, path.read_text())
+    assert offenders == []
+
+
+@pytest.mark.parametrize("snippet", [
+    "<script>var a = '{{ x }}';</script>",
+    "<SCRIPT type='text/javascript'>var a = '{{ x }}';</SCRIPT >",
+    """<button onclick="go('{{ x }}')">""",
+    """<button onClick='go("{{ x }}")'>""",
+    """<form ONSUBMIT="return confirm('{{ x }}')">""",
+    """<a hx-vals='{"a": "{{ x }}"}'>""",
+])
+def test_scanner_catches_every_spelling(snippet):
+    assert _scan("t.html", snippet), snippet
+
+
+def test_scanner_ignores_data_attributes_and_literal_hx_target():
+    assert _scan("t.html", """<b data-confirm="{{ x }}" hx-headers='{"HX-Target": "{{ hx_target }}"}'>""") == []
 
 
 @pytest.fixture
