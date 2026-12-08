@@ -10,6 +10,14 @@
 - [Data Retention & Pruning](pruning.md) — what `prune_stale_data` deletes, what is kept, safety rules.
 - [JWT proxy auth](auth-jwt-proxy.md) — running behind an authenticating reverse proxy.
 
+## Design (not implemented)
+
+- [Security platform around KubePosture](design/architecture.md) — one definition of "good enough to deploy", the diagram, the stages.
+- [Exceptions](design/exceptions.md) — the database as record, `exceptions.yaml` as export, export by pull request, securing it.
+- [Exception decision](design/exception-decision.md) — the questions, the image profile, the verdict table.
+- [MCP server](design/mcp.md) — scope, tools, prompts; the runtime stays separate.
+- [Roadmap](design/roadmap.md) — build order.
+
 ## Operations
 
 - [Triaging High-Priority Findings](operations/triage-high-priority-findings.md) — first 30–60 minute runbook when an `Immediate` / `Out-of-Cycle` finding lands. Validate the finding is real, recheck exposure attribution, run the manual applicability check, and deploy short-term mitigations (NetworkPolicy, PodSecurity tightening, WAF rule, ServiceAccount scope reduction) to shrink blast radius before the source fix lands.
