@@ -1,4 +1,5 @@
 from core.models.cluster import Cluster
+from core.models.cve import AdvisoryRecord, GovulncheckScan, UnitAnswer, UnitDecision
 from core.models.enrichment import EpssScore, KevEntry
 from core.models.feed_fetch_state import FeedFetchState
 from core.models.finding import Finding
@@ -20,11 +21,13 @@ from core.models.workload_image_observation import WorkloadImageObservation
 from core.models.workload_signal import WorkloadSignal
 
 __all__ = [
+    "AdvisoryRecord",
     "Cluster",
     "EpssScore",
     "FeedFetchState",
     "Finding",
     "FindingAction",
+    "GovulncheckScan",
     "Image",
     "ImportMark",
     "IngestQueue",
@@ -37,6 +40,8 @@ __all__ = [
     "ScanInconsistency",
     "Snapshot",
     "SupplyChainIoc",
+    "UnitAnswer",
+    "UnitDecision",
     "UserPreference",
     "Workload",
     "WorkloadAlias",
