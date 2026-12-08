@@ -108,3 +108,26 @@ def test_preview_detail_panel_404_for_unknown_idx(authed, scene):
         args=[w.pk, result.candidate_id, 999],
     ))
     assert resp.status_code == 404
+
+
+def test_preview_detail_panel_drops_non_http_links(authed, scene):
+    w = scene["workload"]
+    cli = _cli_json()
+    vuln = cli["Results"][0]["Vulnerabilities"][0]
+    vuln["PrimaryURL"] = "javascript:alert(1)"
+    vuln["References"] = ["javascript:alert(2)", "https://example.com/ref"]
+    result = hardening_preview.preview_trivy_cli_scan(w, cli)
+    session = authed.session
+    session[hardening_preview._session_key(w.pk, result.candidate_id)] = {
+        "candidate_id": result.candidate_id, "digest": result.digest,
+        "image_ref": result.image_ref, "findings": result.findings,
+        "counts": result.counts, "total": result.total, "ts": 9_999_999_999.0,
+    }
+    session.save()
+
+    resp = authed.get(reverse("preview-finding-detail-panel",
+                              args=[w.pk, result.candidate_id, result.findings[0]["idx"]]))
+
+    body = resp.content.decode()
+    assert resp.status_code == 200
+    assert "javascript:" not in body

@@ -37,7 +37,7 @@
         <div class="text-muted small mb-2">
           <span class="font-monospace">{{ image.digest }}</span>
           <button type="button" class="btn btn-sm btn-ghost-secondary py-0 ms-1"
-                  onclick="navigator.clipboard.writeText('{{ image.digest }}'); this.textContent='Copied';"
+                  data-copy="{{ image.digest }}" data-copied-text="Copied"
                   title="Copy digest">Copy</button>
         </div>
         <div>

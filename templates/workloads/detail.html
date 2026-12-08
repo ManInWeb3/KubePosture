@@ -134,9 +134,8 @@
       <label class="form-check form-switch mb-0">
         <input class="form-check-input" type="checkbox"
                {% if include_history %}checked{% endif %}
-               onchange="window.location.href = this.checked
-                  ? window.location.pathname + '?{% if selected_cluster %}cluster={{ selected_cluster }}&{% endif %}{% if selected_namespace %}namespace={{ selected_namespace }}&{% endif %}include_history=1'
-                  : window.location.pathname + '?{% if selected_cluster %}cluster={{ selected_cluster }}{% endif %}{% if selected_namespace %}{% if selected_cluster %}&{% endif %}namespace={{ selected_namespace }}{% endif %}'">
+               data-history-toggle data-cluster="{{ selected_cluster|default:'' }}"
+               data-namespace="{{ selected_namespace|default:'' }}">
         <span class="form-check-label small">Show all ever-deployed images</span>
       </label>
     </div>

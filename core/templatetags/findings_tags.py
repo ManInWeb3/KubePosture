@@ -54,6 +54,13 @@ _SEVERITY_RANK = {k: len(SEVERITY_ORDER) - 1 - i for k, i in SEVERITY_ORDER.item
 
 
 @register.filter
+def http_url(value) -> str:
+    """`value` when it is an http(s) URL, else "": advisory links come from
+    external feeds or uploaded scans and end up in an `href`."""
+    return value if isinstance(value, str) and value.startswith(("https://", "http://")) else ""
+
+
+@register.filter
 def priority_rank(value):
     return _PRIORITY_RANK.get(value, -1)
 

@@ -101,6 +101,11 @@ class ProxyJWTAuthMiddleware:
             logger.exception("jwt_auth: user provisioning failed")
             return self.get_response(request)
 
+        # A deactivated account stays out even with a valid upstream JWT.
+        if not user.is_active:
+            logger.info("jwt_auth: refused inactive user id=%s", user.pk)
+            return self.get_response(request)
+
         login(request, user)
         return self.get_response(request)
 

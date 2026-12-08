@@ -234,7 +234,28 @@ class FeedFetchStateAdmin(admin.ModelAdmin):
 
 @admin.register(FindingAction)
 class FindingActionAdmin(admin.ModelAdmin):
-    raw_id_fields = ("finding", "image", "actor")
+    """Append-only, like the model says: add records the acting user; an
+    existing row can only be revoked (set `revoked_at` once), never
+    rewritten or deleted."""
+
+    raw_id_fields = ("finding", "image")
+    readonly_fields = ("actor", "created_at")
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is None:
+            return self.readonly_fields
+        fields = [f.name for f in self.model._meta.concrete_fields if f.name != "id"]
+        if obj.revoked_at is None:
+            fields.remove("revoked_at")
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.actor = request.user
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(WorkloadSignal)

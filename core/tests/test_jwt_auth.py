@@ -265,3 +265,22 @@ def test_bearer_framed_token(client, db, groups, fake_jwks, keypair, jwt_setting
     )
     assert response.status_code == 200
     assert User.objects.filter(username="authelia@example.test").exists()
+
+
+# ── Deactivated users stay out ───────────────────────────────────
+
+
+def test_valid_jwt_for_deactivated_user_is_refused(
+    client, db, groups, fake_jwks, keypair, jwt_settings,
+):
+    """An admin deactivating an SSO user must lock them out: the JWT is still
+    valid upstream, so the middleware must not log them back in."""
+    priv, _ = keypair
+    User.objects.create_user(username="gone@example.test", email="gone@example.test",
+                             is_active=False)
+    token = _make_jwt(priv, email="gone@example.test")
+    for _ in range(2):
+        response = client.get("/workloads/", HTTP_X_POMERIUM_JWT_ASSERTION=token)
+        assert response.status_code == 302
+        assert "/accounts/login/" in response["Location"]
+    assert "_auth_user_id" not in client.session

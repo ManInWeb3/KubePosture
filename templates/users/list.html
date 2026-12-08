@@ -80,7 +80,7 @@
               <form method="post" action="{% url 'user-toggle-active' u.pk %}" class="d-inline">
                 {% csrf_token %}
                 {% if u.is_active %}
-                <button type="submit" class="btn btn-sm btn-outline-warning" onclick="return confirm('Deactivate {{ u.username }}?')">Deactivate</button>
+                <button type="submit" class="btn btn-sm btn-outline-warning" data-confirm="Deactivate {{ u.username }}?">Deactivate</button>
                 {% else %}
                 <button type="submit" class="btn btn-sm btn-outline-success">Activate</button>
                 {% endif %}
