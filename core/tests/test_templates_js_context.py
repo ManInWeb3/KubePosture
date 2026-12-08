@@ -25,8 +25,10 @@ _JS_ATTR = re.compile(
     r"""\s(on[a-z]+|hx-on[:\w-]*|hx-vals|hx-headers|x-[\w:-]+|@[\w.-]+)\s*=\s*("[^"]*"|'[^']*')""",
     re.S | re.I,
 )
-# HTML tag and attribute names are case-insensitive; `</script >` closes too.
-_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.S | re.I)
+# HTML tag and attribute names are case-insensitive. A browser ends a script
+# at `</script` + whitespace, `/` or `>` and ignores the rest up to `>`
+# (`</script\t\n bar>`); an unclosed script runs to the end of the file.
+_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)(?:</script(?:[\s/][^>]*)?>|\Z)", re.S | re.I)
 # Literal ids passed by `{% include ... with hx_target="..." %}`; never user data.
 _ALLOWED = {("hx-headers", "{{ hx_target }}")}
 
@@ -56,6 +58,9 @@ def test_no_template_value_inside_inline_js():
 @pytest.mark.parametrize("snippet", [
     "<script>var a = '{{ x }}';</script>",
     "<SCRIPT type='text/javascript'>var a = '{{ x }}';</SCRIPT >",
+    "<script>var a = '{{ x }}';</script\t\n bar>",
+    "<script>var a = 1;</script\t\n bar><script>var b = '{{ x }}';</script/>",
+    "<script>var a = '{{ x }}';",
     """<button onclick="go('{{ x }}')">""",
     """<button onClick='go("{{ x }}")'>""",
     """<form ONSUBMIT="return confirm('{{ x }}')">""",
