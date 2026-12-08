@@ -15,12 +15,17 @@ Authentication contract:
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 
 from rest_framework import authentication, exceptions
 from rest_framework.permissions import BasePermission
 
 from core.models import Cluster, IngestToken
+
+# Names a new cluster may be registered under: DNS-style, ASCII. The name
+# is rendered in URLs, HTML attributes and log lines.
+CLUSTER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}", re.ASCII)
 
 
 def hash_token(plain: str) -> str:
@@ -77,7 +82,8 @@ def require_cluster(request, payload_cluster_name: str) -> Cluster:
     Tokens are not bound to clusters; the cluster identity comes
     entirely from the payload. Auto-registers the Cluster row if
     missing (CLAUDE.md D2 "Auto-registration"). Raises if the
-    payload didn't supply a cluster name.
+    payload didn't supply a cluster name, or a new one is not
+    `CLUSTER_NAME_RE`.
     """
     if not isinstance(request.auth, IngestToken):
         raise exceptions.NotAuthenticated()
@@ -85,6 +91,14 @@ def require_cluster(request, payload_cluster_name: str) -> Cluster:
     if not name:
         raise exceptions.ValidationError(
             "payload field 'cluster' is required"
+        )
+    cluster = Cluster.objects.filter(name=name).first()
+    if cluster is not None:
+        return cluster
+    if not CLUSTER_NAME_RE.fullmatch(name):
+        raise exceptions.ValidationError(
+            "payload field 'cluster' must be letters, digits, '.', '_' or '-' "
+            "(starting with a letter or digit, at most 253 characters)"
         )
     cluster, _ = Cluster.objects.get_or_create(name=name)
     return cluster

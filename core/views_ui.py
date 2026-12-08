@@ -71,6 +71,7 @@ from core.services.inventory import (
 )
 from core.services.snapshot import bracketed_recompute
 from core.templatetags.access_tags import is_admin
+from core.templatetags.findings_tags import http_url as _http_url
 
 
 def _is_admin(user) -> bool:
@@ -749,12 +750,6 @@ def _qs_without_page(get_params) -> str:
 _PANEL_MAX_VERSIONS = 30
 
 
-def _http_url(value) -> str:
-    """`value` when it is an http(s) URL, else "": advisory links come from
-    an external feed and end up in an `href`."""
-    return value if isinstance(value, str) and value.startswith(("https://", "http://")) else ""
-
-
 def _affected_panel(details: dict) -> dict | None:
     """The versions an advisory calls affected (or compromised), as the
     matchers stored them in `details`; None when they didn't — findings
@@ -846,7 +841,7 @@ class FindingDetailPanelView(LoginRequiredMixin, View):
         supply_chain = (
             _supply_chain_panel(f, details) if f.source == Source.SUPPLY_CHAIN_IOC.value else None
         )
-        primary_link = details.get("primary_link") or ""
+        primary_link = _http_url(details.get("primary_link"))
         # Trivy's `links` and the OSV lane's `references`, external URLs both.
         links = [
             u for u in dict.fromkeys([*(details.get("links") or []),
@@ -1441,6 +1436,9 @@ class UserToggleActiveView(AdminRequiredMixin, View):
 
     def post(self, request, pk):
         user_obj = get_object_or_404(User, pk=pk)
+        # Same guard as UserEditView: a group-`admin` cannot act on a superuser.
+        if user_obj.is_superuser and not request.user.is_superuser:
+            return HttpResponseForbidden("Only a superuser can edit a superuser")
         if user_obj == request.user:
             messages.error(request, "Cannot deactivate your own account.")
             return redirect("user-list")
@@ -1454,35 +1452,31 @@ class UserToggleActiveView(AdminRequiredMixin, View):
 # ── Ingest tokens ────────────────────────────────────────────────
 
 
-def _session_key(token_id: int) -> str:
-    return f"new_ingest_token:{token_id}"
+def _render_token_list(request, reveal: dict[int, str] | None = None):
+    """The token list. `reveal` maps a token id to its plain value, shown
+    once in the response to the create / regenerate POST itself: the plain
+    value is never stored server-side, not even in the session."""
+    reveal = reveal or {}
+    rows = [
+        {"obj": tok, "new_key": reveal.get(tok.id)}
+        for tok in IngestToken.objects.order_by("-created_at")
+    ]
+    return render(request, "settings/tokens.html", {
+        "tokens": rows,
+        "nav": "access",
+        "settings_tab": "tokens",
+    })
 
 
 class TokenListView(AdminRequiredMixin, View):
-    """`/access/tokens/` — list ingest tokens.
-
-    A freshly-created or freshly-regenerated token's plain value is shown
-    once via the session, then popped on next render (one-shot reveal).
-    """
-
-    template_name = "settings/tokens.html"
+    """`/access/tokens/` — list ingest tokens."""
 
     def get(self, request):
-        rows = []
-        for tok in IngestToken.objects.order_by("-created_at"):
-            rows.append({
-                "obj": tok,
-                "new_key": request.session.pop(_session_key(tok.id), None),
-            })
-        return render(request, self.template_name, {
-            "tokens": rows,
-            "nav": "access",
-            "settings_tab": "tokens",
-        })
+        return _render_token_list(request)
 
 
 class TokenCreateView(AdminRequiredMixin, View):
-    """`POST /access/tokens/create/` — create token, stash plain in session."""
+    """`POST /access/tokens/create/` — create token, show its plain value once."""
 
     def post(self, request):
         name = (request.POST.get("name") or "").strip()
@@ -1501,12 +1495,11 @@ class TokenCreateView(AdminRequiredMixin, View):
             description=description,
             token_hash=hashed,
         )
-        request.session[_session_key(tok.id)] = plain
         messages.success(
             request,
             f"Token '{name}' created. Copy it now — it won't be shown again.",
         )
-        return redirect("token-list")
+        return _render_token_list(request, {tok.id: plain})
 
 
 class TokenRegenerateView(AdminRequiredMixin, View):
@@ -1523,12 +1516,11 @@ class TokenRegenerateView(AdminRequiredMixin, View):
         tok.token_hash = hashed
         tok.last_used_at = None
         tok.save(update_fields=["token_hash", "last_used_at"])
-        request.session[_session_key(tok.id)] = plain
         messages.success(
             request,
             f"Token '{tok.name}' regenerated. Old token is now invalid.",
         )
-        return redirect("token-list")
+        return _render_token_list(request, {tok.id: plain})
 
 
 class TokenDeleteView(AdminRequiredMixin, View):

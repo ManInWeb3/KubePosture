@@ -153,6 +153,41 @@
     initFilterGroups(document);
   });
 
+  // ── Confirm / copy / history toggle (delegated) ───────────────
+  // Template values never go inside inline JS: HTML-escaping does not
+  // protect a JS string, the browser decodes the attribute first. They
+  // go in data- attributes instead:
+  //   <form data-confirm="Delete X?">          ← confirm before submit
+  //   <button data-confirm="Deactivate X?">    ← confirm before click
+  //   <button data-copy="value" data-copied-text="Copied">
+  //   <input type="checkbox" data-history-toggle data-cluster="" data-namespace="">
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (f.dataset && f.dataset.confirm && !window.confirm(f.dataset.confirm)) e.preventDefault();
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest) return;
+    var c = e.target.closest('[data-confirm]:not(form)');
+    if (c && !window.confirm(c.dataset.confirm)) { e.preventDefault(); return; }
+    var cp = e.target.closest('[data-copy]');
+    if (cp) {
+      navigator.clipboard.writeText(cp.dataset.copy);
+      if (cp.dataset.copiedText) cp.textContent = cp.dataset.copiedText;
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t.matches || !t.matches('[data-history-toggle]')) return;
+    var q = new URLSearchParams();
+    if (t.dataset.cluster) q.set('cluster', t.dataset.cluster);
+    if (t.dataset.namespace) q.set('namespace', t.dataset.namespace);
+    if (t.checked) q.set('include_history', '1');
+    var s = q.toString();
+    window.location.href = window.location.pathname + (s ? '?' + s : '');
+  });
+
   // Re-init after HTMX swaps so partial-loaded tables are wired too.
   document.addEventListener('htmx:afterSwap', function (e) {
     var scope = e.target || document;

@@ -91,14 +91,14 @@
   </div>
   {% endif %}
 
-  {% if f.primary_link or f.links %}
+  {% if f.primary_link|http_url or f.links %}
   <div class="mb-3">
     <h4 class="mb-1">References</h4>
     <ul class="mb-0">
-      {% if f.primary_link %}<li><a href="{{ f.primary_link }}" target="_blank" rel="noopener noreferrer">{{ f.primary_link }}</a></li>{% endif %}
-      {% for l in f.links %}
+      {% if f.primary_link|http_url %}<li><a href="{{ f.primary_link }}" target="_blank" rel="noopener noreferrer">{{ f.primary_link }}</a></li>{% endif %}
+      {% for l in f.links %}{% if l|http_url %}
         <li><a href="{{ l }}" target="_blank" rel="noopener noreferrer">{{ l }}</a></li>
-      {% endfor %}
+      {% endif %}{% endfor %}
     </ul>
   </div>
   {% endif %}

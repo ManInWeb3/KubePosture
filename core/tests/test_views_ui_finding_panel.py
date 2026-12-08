@@ -109,3 +109,16 @@ def test_only_http_links_are_rendered(client, scene):
     assert 'href="https://example.test/advisory"' in body
     assert "javascript:" not in body
     assert body.count('href="https://avd.example.test/CVE-2026-0001"') == 1  # not repeated
+
+
+@pytest.mark.parametrize("link", ["javascript:alert(1)", "data:text/html,x", "//evil.test/x"])
+def test_primary_link_that_is_not_http_is_not_rendered_as_href(client, scene, link):
+    f = _trivy_finding(scene, pkg_name="libc6", installed_version="1.0", primary_link=link)
+    body = _panel(client, f)
+    assert f'href="{link}"' not in body
+
+
+def test_http_primary_link_is_rendered(client, scene):
+    f = _trivy_finding(scene, pkg_name="libc6", installed_version="1.0",
+                       primary_link="https://avd.example/CVE-2026-0001")
+    assert 'href="https://avd.example/CVE-2026-0001"' in _panel(client, f)

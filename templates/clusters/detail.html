@@ -294,7 +294,7 @@
           history, and snapshots. This cannot be undone.
         </p>
         <form method="post" action="{% url 'cluster-delete' cluster.pk %}"
-              onsubmit="return confirm('Delete cluster {{ cluster.name }} and ALL of its data? This cannot be undone.');">
+              data-confirm="Delete cluster {{ cluster.name }} and ALL of its data? This cannot be undone.">
           {% csrf_token %}
           <label class="form-label">Type <code>{{ cluster.name }}</code> to confirm</label>
           <div class="d-flex gap-2" style="max-width: 30rem;">

@@ -147,3 +147,31 @@ def test_cluster_detail_rollup_and_namespace_counts(client, admin_user, cluster)
     assert resp.context["has_sensitive_data"] is False
     counts = {ns.name: ns.finding_count for ns in resp.context["namespaces"]}
     assert counts == {"edge": 2, "quiet": 0}, "undeployed workloads' findings are not active"
+
+
+# ── toggle-active: same superuser guard as user-edit ──
+
+
+def test_group_admin_cannot_deactivate_a_superuser(client, admin_user, superuser):
+    client.force_login(admin_user)
+    resp = client.post(reverse("user-toggle-active", args=[superuser.pk]))
+    assert resp.status_code == 403
+    superuser.refresh_from_db()
+    assert superuser.is_active
+
+
+def test_superuser_can_deactivate_a_superuser(client, superuser):
+    other = User.objects.create_superuser(username="root2", password="x")
+    client.force_login(superuser)
+    resp = client.post(reverse("user-toggle-active", args=[other.pk]))
+    assert resp.status_code == 302
+    other.refresh_from_db()
+    assert not other.is_active
+
+
+def test_group_admin_can_still_deactivate_a_regular_user(client, admin_user, viewer):
+    client.force_login(admin_user)
+    resp = client.post(reverse("user-toggle-active", args=[viewer.pk]))
+    assert resp.status_code == 302
+    viewer.refresh_from_db()
+    assert not viewer.is_active
