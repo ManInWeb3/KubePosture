@@ -9,6 +9,7 @@
 - [OSV vulnerability lane](osv.md) — SBOMs evaluated against OSV.dev advisories as gap-fill next to Trivy: measured delta, version-range evaluation, finding shape, operations.
 - [Data Retention & Pruning](pruning.md) — what `prune_stale_data` deletes, what is kept, safety rules.
 - [JWT proxy auth](auth-jwt-proxy.md) — running behind an authenticating reverse proxy.
+- [CVE triage over MCP](cve-triage.md) — units, facts, suggested class, answers and decisions, exceptions export (first slice, run by hand).
 
 ## Design (not implemented)
 

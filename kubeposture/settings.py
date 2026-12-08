@@ -247,6 +247,15 @@ INTERNAL_INGRESS_CLASSES = env.list("INTERNAL_INGRESS_CLASSES", default=[])
 # `manage.py prune_snapshots` deletes rows older than this.
 SNAPSHOT_RETENTION_DAYS = env.int("SNAPSHOT_RETENTION_DAYS", default=365)
 
+# ── CVE decision support (core/cve, docs/cve-triage.md) ────────
+# Image repositories built by us (prefix match on registry/repository): their fix path is a
+# change in our own repository, not a newer upstream release.
+CVE_OWN_IMAGE_PREFIXES = env.list("CVE_OWN_IMAGE_PREFIXES", default=[])
+# `owner` written into exported exceptions.
+CVE_EXCEPTION_OWNER = env.str("CVE_EXCEPTION_OWNER", default="security")
+# The person running the MCP server: author of answers and decisions ("agent for <actor>" for drafts).
+CVE_ACTOR = env.str("CVE_ACTOR", default="")
+
 # ── Security (production) ───────────────────────────────────────
 
 if not DEBUG:
