@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 DEFAULT_TTL_SECONDS = 300
 DEFAULT_QUEUE_TTL_SECONDS = 15
+DEFAULT_CVE_TTL_SECONDS = 900
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, tuple[float, Any]] = {}
@@ -28,6 +29,12 @@ def queue_ttl_seconds() -> float:
     worker serving a 5-minute-old snapshot — the queue line flip-flopped
     between workers' values. Tune via ``METRICS_QUEUE_TTL_SECONDS``."""
     return _env_ttl("METRICS_QUEUE_TTL_SECONDS", DEFAULT_QUEUE_TTL_SECONDS)
+
+
+def cve_ttl_seconds() -> float:
+    """TTL for the CVE unit gauge: it builds every urgent unit and its fix location.
+    Tune via ``METRICS_CVE_TTL_SECONDS``."""
+    return _env_ttl("METRICS_CVE_TTL_SECONDS", DEFAULT_CVE_TTL_SECONDS)
 
 
 def _env_ttl(name: str, default: float) -> float:

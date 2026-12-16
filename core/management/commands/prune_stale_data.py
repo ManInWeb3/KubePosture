@@ -15,6 +15,7 @@ import inspect
 
 from core.management.base import KubePostureCommand
 from core.services.pruning import (
+    prune_candidate_releases,
     prune_import_marks,
     prune_ingest_queue,
     prune_scan_inconsistencies,
@@ -30,6 +31,7 @@ _TARGETS = [
     ("scan_inconsistencies", prune_scan_inconsistencies,  "scan_inconsistencies_days"),
     ("findings",            prune_stale_findings,         "findings_days"),
     ("sbom_components",     prune_stale_sbom_components,  "sbom_components_days"),
+    ("candidate_releases",  prune_candidate_releases,     "candidate_releases_days"),
 ]
 
 

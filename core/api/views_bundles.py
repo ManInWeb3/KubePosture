@@ -30,7 +30,7 @@ from rest_framework.decorators import (
 from rest_framework.response import Response
 
 from core.api.auth import (
-    IngestBearerAuthentication,
+    INGEST_AUTHENTICATION,
     IsIngestAuthenticated,
     require_cluster,
 )
@@ -50,7 +50,7 @@ def _bad_request(detail: str) -> Response:
 
 
 @api_view(["POST"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 @parser_classes([])
 def bundle_upload(request, import_id: str, kind: str):
@@ -113,7 +113,7 @@ def bundle_upload(request, import_id: str, kind: str):
 
 
 @api_view(["POST"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 def import_commit(request, import_id: str):
     if not _IMPORT_ID_RE.match(import_id):
@@ -160,7 +160,7 @@ def import_commit(request, import_id: str):
 
 
 @api_view(["POST"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 def import_abort(request, import_id: str):
     if not _IMPORT_ID_RE.match(import_id):

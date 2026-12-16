@@ -1,16 +1,4 @@
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "kubeposture.fullname" . }}
-  labels:
-    {{- include "kubeposture.labels" . | nindent 4 }}
-spec:
-  type: {{ .Values.service.type }}
-  ports:
-    - port: {{ .Values.service.port }}
-      targetPort: http
-      protocol: TCP
-      name: http
-  selector:
-    {{- include "kubeposture.selectorLabels" . | nindent 4 }}
-    app.kubernetes.io/component: web
+{{- range $c := splitList " " (include "kubeposture.servingComponents" .) }}
+---
+{{ include "kubeposture.servingService" (dict "root" $ "component" $c) }}
+{{- end }}

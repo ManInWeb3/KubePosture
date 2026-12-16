@@ -12,7 +12,7 @@ from collections import Counter
 
 from django.core.management.base import CommandError
 
-from core.cve import assess, export
+from core.cve import assess, candidates, export, fixes
 from core.cve.classify import LIMIT_DAYS, RULES
 from core.cve.units import SCOPE_FIELDS, ScopeError, build_units
 from core.management.base import KubePostureCommand
@@ -37,6 +37,10 @@ advisory, record_answer attack_condition (what an attack needs, with a quote), c
 (is it true in our deployment: check our values and manifests; evidence = repo@commit:path#L), \
 fix_path for third-party images (which upstream release contains the fixed version) → show the \
 person one card per unit → decide → export_exceptions.
+
+Mirror gate (prompt `gate_triage`): candidates_list(state="blocked") → candidate(id) → triage its blocking \
+units → decide_release (dry run first). An Immediate decision waits for a second person: approvals, \
+then approve. fix_eta tells where a deployed unit's fix is and when it reaches prod.
 
 Scope fields: """ + "; ".join(f"{k}: {v}" for k, v in SCOPE_FIELDS.items())
 
@@ -73,7 +77,7 @@ def build_server():
             "by_severity": Counter(r["severity"] for r in rows),
             "kev": sum(1 for r in rows if r["kev"]),
             "with_fixed_version": sum(1 for r in rows if r["fixed_versions"]),
-            "decided": sum(1 for r in rows if r["decision"] and not r["decision"]["expired"]),
+            "decided": sum(1 for r in rows if r["decision"] and r["decision"]["in_force"]),
             "images": len({i["digest"] for u in units for i in u.images}),
             "workloads": len({(w["cluster"], w["namespace"], w["name"]) for u in units for w in u.workloads}),
         })
@@ -84,13 +88,20 @@ def build_server():
         """Units in a scope, most urgent first, with facts, the suggested class, the rule
         that fired, data gaps and the decision in force. vuln_class: fix_now, not_affected,
         review, upgrade or accept."""
-        rows = assess.assess_units(_units(scope))
+        us = _units(scope)
+        rows = assess.assess_units(us)
         if vuln_class:
             rows = [r for r in rows if r["class"] == vuln_class]
         if undecided_only:
-            rows = [r for r in rows if not r["decision"] or r["decision"]["expired"]]
+            rows = [r for r in rows if not r["decision"] or not r["decision"]["in_force"]]
         limit = max(1, min(limit, 200))
-        return _json({"total": len(rows), "offset": offset, "units": rows[offset:offset + limit]})
+        page = rows[offset:offset + limit]
+        by_key = {u.key: u for u in us}
+        locs = fixes.fix_locations([by_key[r["key"]] for r in page if r["key"] in by_key])
+        for r in page:
+            loc = locs.get(r["key"])
+            r["fix"] = {k: v for k, v in fixes.as_json(loc).items() if k != "by_image"} if loc else None
+        return _json({"total": len(rows), "offset": offset, "units": page})
 
     @server.tool()
     def unit(key: str) -> str:
@@ -110,6 +121,80 @@ def build_server():
         """Per image: how many units a fixed version exists for, by band, and which
         packages to move from which version to which."""
         return _json(assess.fix_plan(_units(scope)))
+
+    @server.tool()
+    def fix_eta(scope: dict | None = None, late_only: bool = False, limit: int = 100) -> str:
+        """Per deployed unit: where its fix is (in_pipeline, in_mirror, blocked, upstream, none),
+        the version, the ETA in the last environment of its promotion path, the band's deadline
+        and whether it is late (ETA after the deadline, or past the deadline with no ETA).
+        Per repository in by_image."""
+        us = _units(scope)
+        locs = fixes.fix_locations(us)
+        rows = [{"key": u.key, "band": u.band, **fixes.as_json(locs[u.key])} for u in us]
+        if late_only:
+            rows = [r for r in rows if r["late"]]
+        return _json({"total": len(rows), "by_where": Counter(r["where"] for r in rows),
+                      "units": rows[:max(1, min(limit, 500))]})
+
+    @server.tool()
+    def candidates_list(state: str | None = None, limit: int = 50) -> str:
+        """Releases the mirror gate judged, newest first. state: blocked, allowed, quarantine, tagged."""
+        return _json(candidates.listing(state, limit))
+
+    @server.tool()
+    def candidate(release_id: int) -> str:
+        """One candidate release: images, the gate context each was scored in, and its blocking
+        units with band, reasons, decision and pending approval."""
+        data = candidates.detail(release_id)
+        if data is None:
+            raise ToolError(f"no candidate {release_id}")
+        return _json(data)
+
+    @server.tool()
+    def decide_release(release_id: int, keys: list[str] | None = None, status: str = "accepted",
+                       expires: str = "", reason: str = "", dry_run: bool = True) -> str:
+        """Decide a blocked candidate's units (default: every blocking one), scoped to its image
+        repositories. Same rules as decide; the next mirror run then passes."""
+        from core.cve import decisions as dec
+
+        try:
+            done = dec.decide(dec.resolve_actor(assess.actor()), keys or candidates.blocking_keys(release_id),
+                              status, expires, reason, release_id=release_id, dry_run=dry_run)
+        except dec.DecisionError as e:
+            raise ToolError(str(e)) from e
+        if dry_run:
+            targets = done["targets"]
+            return _json({"dry_run": True, "would_decide": [t.unit_key for t in targets],
+                          "images": sorted({i for t in targets for i in t.images}),
+                          "needs_approval": [t.unit_key for t in targets if dec.required_approvers(t.band) >= 2]})
+        return _json({"decided": [d.unit_key for d in done["made"]],
+                      "needs_approval": [d.unit_key for d in done["made"] if d.needs_approval]})
+
+    @server.tool()
+    def approvals() -> str:
+        """Decisions waiting for a second person's approval."""
+        return _json(candidates.pending_approvals())
+
+    @server.tool()
+    def approve(decision_id: int) -> str:
+        """Approve a pending decision. Only after the person said so in this conversation; the
+        approver must not be the person who decided."""
+        from core.cve import decisions as dec
+        from core.models import UnitDecision
+
+        d = UnitDecision.objects.filter(pk=decision_id).first()
+        if d is None:
+            raise ToolError(f"no decision {decision_id}")
+        try:
+            dec.approve(d, dec.resolve_actor(assess.actor()))
+        except dec.DecisionError as e:
+            raise ToolError(str(e)) from e
+        return _json({"approved": d.id, "unit": d.unit_key, "by": d.approved_by})
+
+    @server.tool()
+    def draft_stats() -> str:
+        """How often people kept the agent's drafted answers unchanged."""
+        return _json(candidates.draft_stats())
 
     @server.tool()
     def record_answer(key: str, kind: str, value: str, text: str = "",
@@ -138,7 +223,8 @@ def build_server():
     @server.tool()
     def export_exceptions(path: str | None = None, write: bool = False) -> str:
         """Render every decision in force as an exceptions file. With `path`: also the diff
-        against that file; with write=true, write it there."""
+        against that file; with write=true, write it there. `skipped`: decisions without a purl,
+        which such a file cannot hold."""
         return _json(export.export(path, write=write))
 
     @server.tool()
@@ -163,6 +249,19 @@ def build_server():
             "with evidence, data gaps, and your proposed decision with an expiry within the limit.\n"
             "5. Record only the decisions I state, with decide (dry run first).\n"
             "6. At the end: fix_plan for the scope, and export_exceptions."
+        )
+
+    @server.prompt()
+    def gate_triage(release_id: str = "") -> str:
+        """Work through a candidate the mirror gate blocked."""
+        return (
+            f"Triage the mirror gate's blocked candidate {release_id or '(the oldest blocked one)'}.\n"
+            "1. candidates_list(state='blocked') if no id was given; candidate(id). Show me its blocking units.\n"
+            "2. For each blocking unit, as in the triage prompt: unit facts, attack_condition, "
+            "condition_met_here with evidence, fix_path. Say if a hardening change would lower its band.\n"
+            "3. Propose per unit: accept until (within the limit), not_affected, skip the version, or mitigate.\n"
+            "4. Record only what I decide, with decide_release (dry run first). Tell me which decisions need "
+            "a second approver."
         )
 
     return server

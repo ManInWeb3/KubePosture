@@ -1,0 +1,24 @@
+{{- if .Values.gates }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubeposture.fullname" . }}-gates
+  labels:
+    {{- include "kubeposture.labels" . | nindent 4 }}
+data:
+  gates.yaml: |
+    {{- toYaml .Values.gates | nindent 4 }}
+{{- end }}
+---
+# Read by the setup Job (sync_trusted_identities): the list is the whole truth,
+# so an identity removed here is disabled in KubePosture.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubeposture.fullname" . }}-trusted-identities
+  labels:
+    {{- include "kubeposture.labels" . | nindent 4 }}
+data:
+  identities.yaml: |
+    {{- toYaml (.Values.trustedIdentities | default list) | nindent 4 }}

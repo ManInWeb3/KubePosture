@@ -21,6 +21,10 @@ from core.signals import (
     RBAC_ELEVATION_SIGNALS,
 )
 
+# Bump whenever score() changes what it returns: every gate verdict carries it, so a
+# verdict that changed with the scorer can be told apart from one that changed with the data.
+SCORER_VERSION = "urgency-v1"
+
 
 @dataclass(frozen=True)
 class PriorityResult:

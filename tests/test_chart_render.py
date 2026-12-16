@@ -57,3 +57,92 @@ def test_setup_job_name_fits_a_kubernetes_name_even_with_a_long_release_name():
 def test_setup_job_carries_no_deploy_tool_annotations_by_default():
     annotations = _setup_job()["metadata"].get("annotations") or {}
     assert not [k for k in annotations if "argocd" in k or k.startswith("helm.sh/")], annotations
+
+
+# ── Serving components (docs/components.md) ──────────────────────
+
+
+def _render(*sets: str) -> dict[tuple[str, str], dict]:
+    """(kind, name) → object, with the Prometheus operator's API present."""
+    cmd = ["helm", "template", "ci", str(CHART), "--api-versions", "monitoring.coreos.com/v1"]
+    for value in sets:
+        cmd += ["--set", value]
+    out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(out) if d}
+
+
+def _serving(objs: dict) -> dict[str, dict]:
+    """component → {replicas, env, ports} of each serving Deployment."""
+    found = {}
+    for (kind, _), d in objs.items():
+        component = d["metadata"]["labels"].get("app.kubernetes.io/component")
+        if kind != "Deployment" or component not in ("web", "ingest", "gate"):
+            continue
+        c = d["spec"]["template"]["spec"]["containers"][0]
+        found[component] = {"replicas": d["spec"]["replicas"], "cpu": c["resources"]["requests"]["cpu"],
+                            "env": {e["name"]: e.get("value") for e in c.get("env", [])},
+                            "ports": [p["name"] for p in c["ports"]]}
+    return found
+
+
+def test_one_serving_deployment_unless_split():
+    objs = _render()
+    serving = _serving(objs)
+    assert list(serving) == ["web"] and "KUBEPOSTURE_COMPONENT" not in serving["web"]["env"]  # serves everything
+    assert ("Service", "ci-kubeposture") in objs
+    assert not [k for k in objs if k[0] == "Service" and k[1].endswith(("-ingest", "-gate"))]
+
+
+def test_split_runs_each_component_with_its_own_values():
+    objs = _render("components.split=true", "web.replicaCount=1", "components.ingest.replicaCount=3",
+                   "components.gate.resources.requests.cpu=111m")
+    serving = _serving(objs)
+    assert {c: s["env"]["KUBEPOSTURE_COMPONENT"] for c, s in serving.items()} == {
+        "web": "web", "ingest": "ingest", "gate": "gate"}
+    # web keeps the `web` block, ingest and gate take theirs under `components`.
+    assert {c: s["replicas"] for c, s in serving.items()} == {"web": 1, "ingest": 3, "gate": 2}
+    assert serving["gate"]["cpu"] == "111m" and serving["web"]["cpu"] != "111m"
+    for component, name in (("web", "ci-kubeposture"), ("ingest", "ci-kubeposture-ingest"),
+                            ("gate", "ci-kubeposture-gate")):
+        selector = objs[("Service", name)]["spec"]["selector"]
+        assert selector["app.kubernetes.io/component"] == component  # a Service reaches its own pods only
+        assert selector == objs[("Deployment", f"ci-kubeposture-{component}")]["spec"]["selector"]["matchLabels"]
+
+
+def test_metrics_are_scraped_where_they_are_served():
+    """Without a metrics port ingest and gate serve no /metrics (their app port faces
+    outside the cluster): the ServiceMonitor then selects web alone."""
+    def monitor(*sets):
+        spec = _render("monitoring.enabled=true", *sets)[("ServiceMonitor", "ci-kubeposture")]["spec"]
+        return spec["selector"]["matchLabels"].get("app.kubernetes.io/component"), spec["endpoints"][0]["port"]
+
+    assert monitor() == (None, "http")
+    assert monitor("components.split=true") == ("web", "http")
+    assert monitor("components.split=true", "monitoring.metricsPort=9100") == (None, "metrics")
+    objs = _render("components.split=true", "monitoring.metricsPort=9100")
+    for component, s in _serving(objs).items():
+        assert s["env"]["METRICS_PORT"] == "9100" and s["ports"] == ["http", "metrics"], component
+
+
+def test_policies_and_budgets_follow_the_components():
+    objs = _render("components.split=true", "networkPolicy.enabled=true", "podDisruptionBudget.enabled=true")
+    for kind in ("NetworkPolicy", "PodDisruptionBudget"):
+        got = {d["spec"]["podSelector" if kind == "NetworkPolicy" else "selector"]["matchLabels"]
+               ["app.kubernetes.io/component"] for k, d in objs.items() if k[0] == kind}
+        assert got == {"web", "ingest", "gate"}, kind
+    # No peer listed: nothing may connect, never everything.
+    assert all(d["spec"]["ingress"] == [] and d["spec"]["policyTypes"] == ["Ingress"]
+               for k, d in objs.items() if k[0] == "NetworkPolicy")
+
+
+def test_trusted_identities_reach_the_setup_job_and_rerun_it():
+    identity = ("trustedIdentities[0].name=ci,trustedIdentities[0].scope=gate,"
+                "trustedIdentities[0].issuer=https://token.actions.githubusercontent.com,"
+                "trustedIdentities[0].audience=kubeposture-gate,trustedIdentities[0].subject=repo:o/r:pull_request")
+    objs = _render(identity)
+    data = yaml.safe_load(objs[("ConfigMap", "ci-kubeposture-trusted-identities")]["data"]["identities.yaml"])
+    entries = data["identities"] if isinstance(data, dict) else data
+    assert [(e["name"], e["scope"], e["subject"]) for e in entries] == [("ci", "gate", "repo:o/r:pull_request")]
+    # A changed list is a changed Job, so the sync runs again.
+    job = lambda o: next(k[1] for k in o if k[0] == "Job" and "-setup-" in k[1])  # noqa: E731
+    assert job(objs) != job(_render()) and job(objs) != job(_render(identity.replace("pull_request", "ref:refs/heads/main")))

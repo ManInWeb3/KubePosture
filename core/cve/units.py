@@ -17,6 +17,7 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Concat
 
 from core.constants import Category, PriorityBand, Severity
+from core.cve.repos import bare_purl, glob_regex
 from core.models import OsvAdvisory, SbomComponent
 from core.services.inventory import default_finding_qs, restrict_to_currently_deployed_images
 
@@ -34,7 +35,7 @@ SCOPE_FIELDS = {
     "environment": "prod | staging | dev.",
     "namespace": "Namespace name.",
     "workload": "Workload name; `Kind/name` to also match the kind.",
-    "image": "registry/repository, globs allowed (`*`), or a sha256: digest.",
+    "image": "registry/repository, globs allowed (`*`), or a sha256: digest; one or a list.",
     "severity": "One severity or a list: critical, high, medium, low.",
     "band": "One band or a list: immediate, out_of_band, scheduled, defer.",
     "vuln_id": "A CVE-/GHSA-/GO- id; its aliases match too.",
@@ -84,13 +85,6 @@ def check_scope(scope: dict | None) -> dict:
     return scope
 
 
-def _glob_regex(pattern: str) -> str:
-    """`*` any run of characters, `?` one; everything else literal (Postgres ARE)."""
-    return "^" + "".join(
-        ".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pattern
-    ) + "$"
-
-
 def scoped_findings(scope: dict | None):
     """Deployed vulnerability findings with an image, narrowed by `scope`
     (all fields except `vuln_id`, which is matched after alias merging)."""
@@ -110,12 +104,14 @@ def scoped_findings(scope: dict | None):
         if kind:
             qs = qs.filter(workload__kind__iexact=kind)
     if "image" in scope:
-        img = str(scope["image"])
-        if img.startswith("sha256:"):
-            qs = qs.filter(image__digest=img)
-        else:
-            qs = qs.annotate(_img=Concat(F("image__registry"), Value("/"), F("image__repository")))
-            qs = qs.filter(_img__regex=_glob_regex(img))
+        value = scope["image"]
+        images = [str(i) for i in (value if isinstance(value, (list, tuple, set)) else [value])]
+        qs = qs.annotate(_img=Concat(F("image__registry"), Value("/"), F("image__repository")))
+        cond = Q(image__digest__in=[i for i in images if i.startswith("sha256:")])
+        for img in images:
+            if not img.startswith("sha256:"):
+                cond |= Q(_img__regex=glob_regex(img))
+        qs = qs.filter(cond)
     if "severity" in scope:
         qs = qs.filter(severity__in=_as_list(scope["severity"]))
     if "band" in scope:
@@ -174,13 +170,6 @@ def split_key(key: str) -> tuple[str, str]:
 
 def is_own_image(repository: str) -> bool:
     return any(repository.startswith(p) for p in settings.CVE_OWN_IMAGE_PREFIXES)
-
-
-def _bare_purl(purl: str) -> str:
-    """pkg:type/ns/name@version?qualifiers → pkg:type/ns/name"""
-    purl = purl.split("?", 1)[0].split("#", 1)[0]
-    at = purl.rfind("@")
-    return purl[:at] if at > purl.find("/") else purl
 
 
 @dataclass
@@ -329,7 +318,7 @@ def _attach_purls(units: list[Unit]) -> None:
             purl = next((by_key[(img["_id"], u.package, v)] for v in img["installed"]
                          if (img["_id"], u.package, v) in by_key), "") or by_key.get((img["_id"], u.package, None), "")
             if purl:
-                u.purl = _bare_purl(purl)
+                u.purl = bare_purl(purl)
                 u.purl_type = purl[4:].split("/", 1)[0] if purl.startswith("pkg:") else ""
                 break
 

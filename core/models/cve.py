@@ -95,12 +95,24 @@ class UnitAnswer(models.Model):
 
 
 class UnitDecision(models.Model):
-    """A person's decision on a unit; the newest row is in effect."""
+    """A person's decision on a unit, for the repositories in `images`.
+
+    Scoped: the newest approved row per (unit, repository globs) is in effect, so one unit
+    can hold several (accepted in one image, not affected in another). A decision
+    on an Immediate unit needs a second person (`needs_approval`) before it is in
+    effect. `source`: made in KubePosture, imported from an exceptions file, or
+    imported from a break-glass period of the pipeline.
+    """
 
     class Status(models.TextChoices):
         UPGRADE = "upgrade", "Fix by upgrade"
         ACCEPTED = "accepted", "Accepted risk"
         NOT_AFFECTED = "not_affected", "Not affected"
+
+    class Source(models.TextChoices):
+        KUBEPOSTURE = "kubeposture", "Decided in KubePosture"
+        IMPORT = "import", "Imported from an exceptions file"
+        BREAK_GLASS = "break_glass", "Imported from a break-glass period"
 
     unit_key = models.CharField(max_length=420, db_index=True)
     status = models.CharField(max_length=16, choices=Status.choices)
@@ -111,7 +123,16 @@ class UnitDecision(models.Model):
     aliases = models.JSONField(default=list, blank=True)
     vuln_class = models.CharField(max_length=16, blank=True, help_text="The suggested class at decision time.")
     decided_by = models.CharField(max_length=150)
+    band = models.CharField(max_length=20, blank=True, help_text="The unit's band at decision time.")
+    source = models.CharField(max_length=16, choices=Source.choices, default=Source.KUBEPOSTURE)
+    needs_approval = models.BooleanField(default=False)
+    approved_by = models.CharField(max_length=150, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["unit_key", "-created_at"]
+
+    @property
+    def approved(self) -> bool:
+        return not self.needs_approval or bool(self.approved_at)

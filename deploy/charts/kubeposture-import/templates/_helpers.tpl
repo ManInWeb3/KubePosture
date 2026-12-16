@@ -93,6 +93,10 @@ Takes a dict: (dict "root" $ "cronjobName" "<name or empty>")
   value: {{ $root.Values.kubepostureUrl | quote }}
 - name: KUBEPOSTURE_HTTP_TIMEOUT
   value: {{ $root.Values.httpTimeoutSeconds | quote }}
+{{- if $root.Values.projectedToken.enabled }}
+- name: KUBEPOSTURE_TOKEN_FILE
+  value: /var/run/secrets/kubeposture/token
+{{- else }}
 - name: KUBEPOSTURE_TOKEN
 {{- if $root.Values.token.secretRef.name }}
   valueFrom:
@@ -101,6 +105,7 @@ Takes a dict: (dict "root" $ "cronjobName" "<name or empty>")
       key: {{ $root.Values.token.secretRef.key }}
 {{- else }}
   value: {{ $root.Values.token.value | quote }}
+{{- end }}
 {{- end }}
 - name: KUBEPOSTURE_RELEVANCE_FILTER
   value: {{ $root.Values.relevanceFilter | quote }}
@@ -133,4 +138,26 @@ Scratch volume for bundle building (readOnlyRootFilesystem is on).
 - name: tmp
   emptyDir:
     sizeLimit: {{ .Values.tmp.sizeLimit }}
+{{- if .Values.projectedToken.enabled }}
+- name: kubeposture-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          path: token
+          audience: {{ .Values.projectedToken.audience | quote }}
+          expirationSeconds: {{ .Values.projectedToken.expirationSeconds }}
+{{- end }}
+{{- end }}
+
+{{/*
+Mounts: the scratch volume, and the projected token when enabled.
+*/}}
+{{- define "kubeposture-import.volumeMounts" -}}
+- name: tmp
+  mountPath: /tmp
+{{- if .Values.projectedToken.enabled }}
+- name: kubeposture-token
+  mountPath: /var/run/secrets/kubeposture
+  readOnly: true
+{{- end }}
 {{- end }}

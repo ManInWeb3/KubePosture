@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}{{ c.name }} {{ c.version }} — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gate candidates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">{{ c.name }} {{ c.version }}</li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Candidate release" %}
+  <p>One release as the mirror gate judged it. <strong>Units</strong> lists the blocking ones and those a
+  decision already covers. A decision here applies to the vulnerability in that package on this release's
+  image repositories, across versions, until it expires. An Immediate decision needs a second person's approval.</p>
+  <p class="mb-0">Instead of accepting: skip the version (do nothing; a later release may fix it) or mitigate
+  (a hardening change lowers the band; the next mirror run re-scores it).</p>
+{% endhelp %}
+
+<div class="card mb-3">
+  <div class="card-body">
+    <h2 class="mb-1">{{ c.name }} <span class="font-monospace">{{ c.version }}</span></h2>
+    <div class="mb-2">
+      {% if c.state == "blocked" %}<span class="badge bg-red-lt text-red">blocked</span>{% else %}<span class="badge bg-secondary-lt text-secondary">{{ c.state }}</span>{% endif %}
+      {% if c.break_glass %}<span class="badge bg-red-lt text-red">break-glass</span>{% endif %}
+      <span class="badge bg-secondary-lt text-secondary">{{ c.kind }}</span>
+    </div>
+    <div class="text-muted small">
+      Evaluated {{ c.evaluated_at|default:"-" }} by <code>{{ c.identity|default:"-" }}</code>;
+      config <code>{{ c.config_hash|truncatechars:20 }}</code>, scorer <code>{{ c.scorer_version }}</code>.
+      {% if c.pushed_at %}Pushed {{ c.pushed_at }}.{% endif %}
+      {% if c.due_at %}Quarantine ends {{ c.due_at }}.{% endif %}
+      {% if c.run_url %}<a href="{{ c.run_url }}" rel="noopener noreferrer">Run</a>{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Images</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Repository</th><th>Tag</th><th>Context</th><th>Findings by band</th></tr></thead>
+      <tbody>
+        {% for i in c.images %}
+        <tr><td class="font-monospace">{{ i.repository }}</td><td class="font-monospace">{{ i.tag }}</td>
+          <td class="small">{{ i.context }}</td>
+          <td class="small">{% for band, n in i.by_band.items %}{{ band }}: {{ n }}{% if not forloop.last %}, {% endif %}{% endfor %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<form method="post" class="card">
+  {% csrf_token %}
+  <div class="card-header"><h3 class="card-title">Units</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th></th><th>Unit</th><th>Severity</th><th>Band</th><th>Reasons</th><th>Fixed in</th><th>Decision</th></tr></thead>
+      <tbody>
+        {% for u in c.units %}
+        <tr>
+          <td>{% if u.blocking and can_decide %}<input type="checkbox" class="form-check-input" name="units" value="{{ u.unit }}">{% endif %}</td>
+          <td class="font-monospace small">{{ u.unit }}{% if u.origin == "osv" %} <span class="badge bg-azure-lt text-azure">OSV re-match</span>{% endif %}</td>
+          <td>{{ u.severity }}</td>
+          <td>{% if u.blocking %}<span class="badge bg-red-lt text-red">{{ u.band }}</span>{% else %}{{ u.band }}{% endif %}</td>
+          <td class="small">{{ u.reasons|join:", " }}</td>
+          <td class="font-monospace small">{{ u.fixed|default:"-" }}</td>
+          <td class="small">
+            {% if u.decision %}{{ u.decision.status }} until {{ u.decision.expires }}{% endif %}
+            {% if u.needs_renewal %}{{ u.needs_renewal.status }} at {{ u.needs_renewal.band }}: decide again at {{ u.band }}{% endif %}
+            {% if u.pending_approval %}
+              pending approval ({{ u.pending_approval.by }})
+              {% if can_decide %}
+              <button class="btn btn-sm btn-outline-primary py-0 ms-1" formaction="{% url 'gates-decision-approve' u.pending_approval.id %}" name="next" value="{{ request.path }}" formnovalidate>Approve</button>
+              {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted">Nothing blocks this release.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if can_decide and c.units %}
+  <div class="card-body border-top">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-2"><label class="form-label">Status</label>
+        <select name="status" class="form-select">{% for s in statuses %}<option value="{{ s }}"{% if s == "accepted" %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label">Expires</label><input type="date" name="expires" class="form-control" required></div>
+      <div class="col-md-6"><label class="form-label">Reason</label><input type="text" name="reason" class="form-control" required></div>
+      <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">Decide selected</button></div>
+    </div>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

@@ -13,7 +13,8 @@ Format (one entry per unit), as read by a mirror gate or a converter:
       expires: YYYY-MM-DD
 
 A decision "upgrade" is written as `accepted` with the upgrade in its reason:
-the entry only bridges the rollout.
+the entry only bridges the rollout. An entry is matched by purl, so a decision
+without one (its finding carried none) is left out and reported.
 """
 from __future__ import annotations
 
@@ -44,15 +45,14 @@ def _q(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def decisions_in_force(today: date | None = None) -> list[UnitDecision]:
-    today = today or date.today()
-    latest: dict[str, UnitDecision] = {}
-    for d in UnitDecision.objects.order_by("created_at"):
-        latest[d.unit_key] = d
-    return sorted(
-        (d for d in latest.values() if d.expires and d.expires >= today),
-        key=lambda d: ((d.images or [""])[0], split_key(d.unit_key)),
-    )
+def decisions_in_force(today: date | None = None) -> tuple[list[UnitDecision], list[str]]:
+    """→ (decisions an exceptions file can hold, unit keys left out for having no purl)."""
+    from core.cve.decisions import in_force
+
+    rows = in_force(today)
+    skipped = sorted(d.unit_key for d in rows if not d.purl)
+    keep = [d for d in rows if d.purl]
+    return sorted(keep, key=lambda d: ((d.images or [""])[0], split_key(d.unit_key))), skipped
 
 
 def render(decisions: list[UnitDecision], unit_info: dict | None = None) -> str:
@@ -78,8 +78,7 @@ def render(decisions: list[UnitDecision], unit_info: dict | None = None) -> str:
         lines.append(f"  - id: {vuln_id}  # {comment}")
         if d.aliases:
             lines.append(f"    aliases: [{', '.join(d.aliases)}]")
-        if d.purl:
-            lines.append(f"    purl: {_q(d.purl)}")
+        lines.append(f"    purl: {_q(d.purl)}")
         lines.append(f"    images: [{', '.join(_q(i) for i in d.images)}]")
         status = "not_affected" if d.status == UnitDecision.Status.NOT_AFFECTED else "accepted"
         reason = d.reason if d.status != UnitDecision.Status.UPGRADE else f"Fix by upgrade. {d.reason}"
@@ -91,8 +90,12 @@ def render(decisions: list[UnitDecision], unit_info: dict | None = None) -> str:
 
 
 def export(path: str | None = None, *, write: bool = False, unit_info: dict | None = None) -> dict:
-    text = render(decisions_in_force(), unit_info)
+    decisions, skipped = decisions_in_force()
+    text = render(decisions, unit_info)
     out = {"entries": text.count("\n  - id: "), "text": text}
+    if skipped:
+        out["skipped"] = skipped
+        out["warning"] = f"{len(skipped)} decisions have no purl and are not exported"
     if path:
         p = Path(path).expanduser()
         old = p.read_text() if p.exists() else ""

@@ -21,6 +21,7 @@ For retention logic see
 | `ScanInconsistency` | `last_observed_at < cutoff` | **30 days** | Per the model docstring: "rows older than 30 days are pruned by a maintenance job." Persistent gaps stay live because their `last_observed_at` is bumped each cycle. |
 | `Finding` | `last_seen < cutoff` AND (`workload.deployed = false` OR `workload IS NULL` OR the finding's `(workload, image)` pair is no longer currently deployed) | **180 days** | Hard-delete soft-resolved findings: undeployed workloads, long-stale cluster-scoped findings, and findings bound to an image the workload has since rolled away from. Findings on a deployed workload's current image can never age past the cutoff — every inventory cycle bumps their `last_seen`. Deleted in pk slices (`delete_in_chunks`). |
 | `SbomComponent` | image hasn't been observed in `cutoff` days AND no currently-deployed observation references it | **90 days** | Components on long-undeployed images. Re-ingest of an SbomReport recreates them automatically if the image comes back online. |
+| `CandidateRelease` | `state ∈ {blocked, allowed}` AND `evaluated_at < cutoff` | **120 days** | Releases the gate judged that never reached the mirror and were not judged again, with their images and findings. Releases in the mirror are kept: fix locations and promotion reports read them. |
 
 Each target is opt-out-able via `--skip-<target>` and has its own
 `--<target>-days N` retention override.

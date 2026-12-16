@@ -3,11 +3,13 @@ decisions, export, govulncheck output parsing."""
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 import yaml
+from django.contrib.auth.models import User
 from django.test import override_settings
+from django.utils import timezone
 
 from core.constants import Category, Environment, PriorityBand, Severity, Source
 from core.cve import assess, export
@@ -185,7 +187,23 @@ def test_decide_limits_and_export_round_trip(tmp_path):
     _finding(c, w2, up, "CVE-2026-1000", "golang.org/x/net")
     _finding(c, w2, up, "CVE-2026-2000", "openssl", fixed="", band=PriorityBand.SCHEDULED.value)
     _finding(c, w2, up, "CVE-2026-4000", "busybox", kev=True)
-    today = date.today()
+    _finding(c, w2, up, "CVE-2026-5000", "nopurl", fixed="", band=PriorityBand.SCHEDULED.value)
+    # The SBOM gives a unit its purl; an exceptions file matches by it.
+    for name, purl in (("golang.org/x/net", "pkg:golang/golang.org/x/net@1.0.0"),
+                       ("openssl", "pkg:deb/debian/openssl@1.0.0?distro=debian-12")):
+        SbomComponent.objects.create(image=up, purl=purl, name=name, version="1.0.0")
+    today = timezone.localdate()
+
+    # The MCP server's actor has to be a KubePosture user who may decide.
+    with pytest.raises(assess.InputError, match="no KubePosture user"):
+        assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
+                      "Upgrade worker chart to 2.1 next sprint", dry_run=True)
+    alice = User.objects.create_user("alice")
+    with pytest.raises(assess.InputError, match="decisions.roles"):
+        assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
+                      "Upgrade worker chart to 2.1 next sprint", dry_run=True)
+    alice.is_superuser = True
+    alice.save()
 
     with pytest.raises(assess.InputError, match="30-day limit"):
         assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=45)),
@@ -205,7 +223,9 @@ def test_decide_limits_and_export_round_trip(tmp_path):
                   "Upgrade worker chart to 2.1 next sprint", dry_run=False)
     assess.decide(["CVE-2026-2000|openssl"], "accepted", str(today + timedelta(days=80)),
                   'No fixed openssl yet; "worker" only talks to internal services', dry_run=False)
-    UnitDecision.objects.create(unit_key="CVE-2026-0001|old", status="accepted",
+    assess.decide(["CVE-2026-5000|nopurl"], "accepted", str(today + timedelta(days=80)),
+                  "Nothing fixes it yet and nothing reaches it", dry_run=False)
+    UnitDecision.objects.create(unit_key="CVE-2026-0001|old", status="accepted", purl="pkg:generic/old",
                                 expires=today - timedelta(days=1), reason="expired", decided_by="x")
 
     out = export.export(str(tmp_path / "exceptions.yaml"), write=True)
@@ -218,7 +238,9 @@ def test_decide_limits_and_export_round_trip(tmp_path):
     assert entries["CVE-2026-2000"]["owner"] == "devops"
     assert entries["CVE-2026-2000"]["reason"].endswith("internal services")
     assert entries["CVE-2026-2000"]["expires"] == today + timedelta(days=80)
+    assert entries["CVE-2026-2000"]["purl"] == "pkg:deb/debian/openssl"
     assert out["entries"] == 2 and out["diff"]
+    assert out["skipped"] == ["CVE-2026-5000|nopurl"]  # no purl: said, not written
 
 
 @pytest.mark.django_db

@@ -71,6 +71,20 @@ token:
     name: null                            # if set, takes precedence over value
     key: null
 
+# -- Authenticate with a projected ServiceAccount token instead of `token`: KubePosture
+# verifies it against the cluster's OIDC issuer (a TrustedIdentity of scope ingest bound to
+# this cluster). When enabled, `token` is not used. docs/components.md.
+projectedToken:
+  enabled: false
+  # -- Audience KubePosture expects; never the API server's own audience.
+  audience: kubeposture
+  # @schema
+  # type: integer
+  # minimum: 600
+  # @schema
+  # -- Lifetime; the kubelet rotates it at 80 %.
+  expirationSeconds: 600
+
 # -- What to import
 import:
   trivy: true

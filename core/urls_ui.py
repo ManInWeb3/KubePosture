@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from django.urls import path
 
+from core.views_gates import CandidateDetailView, CandidateListView, DecisionApproveView, GatesView
 from core.views_ui import (
     ClusterDeleteView,
     ClusterDetailView,
@@ -41,6 +42,10 @@ from core.views_ui import (
 
 urlpatterns = [
     path("", RootRedirectView.as_view(), name="root"),
+    path("gates/", GatesView.as_view(), name="gates"),
+    path("gates/candidates/", CandidateListView.as_view(), name="gates-candidates"),
+    path("gates/candidates/<int:pk>/", CandidateDetailView.as_view(), name="gates-candidate"),
+    path("gates/decisions/<int:pk>/approve/", DecisionApproveView.as_view(), name="gates-decision-approve"),
     path("workloads/", WorkloadsListView.as_view(), name="workloads-list"),
     path(
         "workloads/<str:kind>/<str:name>/",

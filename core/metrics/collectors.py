@@ -21,7 +21,7 @@ from core.models import (
 )
 from core.services.inventory import default_finding_qs, restrict_to_currently_deployed_images
 
-from .registry import cached, queue_ttl_seconds
+from .registry import cached, cve_ttl_seconds, queue_ttl_seconds
 
 
 def _findings_live():
@@ -166,6 +166,80 @@ def _osv_advisories_total():
     return out
 
 
+_URGENT_BANDS = ("immediate", "out_of_band")
+
+
+def _cve_units():
+    """Deployed Immediate / OOB units per cluster, by decision and fix location.
+
+    decision: decided (a decision in force covers every image the unit runs from),
+    pending (one waits for approval), none. fix: where the fix is (core.cve.fixes).
+    late: its ETA is after the band's deadline, or the deadline has passed with no fix in sight.
+    """
+    from core.cve.decisions import Matcher, pending
+    from core.cve.fixes import fix_locations
+    from core.cve.repos import canonical_repo, repo_matches
+    from core.cve.units import build_units
+
+    units = build_units({"band": list(_URGENT_BANDS)})
+    if not units:
+        return []
+    matcher = Matcher()
+    waiting: dict[str, list] = {}
+    for d in pending({u.key for u in units}):
+        waiting.setdefault(d.unit_key, []).append(d)
+    fixes = fix_locations(units)
+    counts: dict[tuple, int] = {}
+    for u in units:
+        repos = {canonical_repo(i["repository"]) for i in u.images}
+        # At the unit's band now: a decision made when it scored lower no longer counts.
+        decided = bool(repos) and all(matcher.match(u.ids, u.package, u.purl, r, u.band) for r in repos)
+        is_pending = any(repo_matches(d.images, r) for d in waiting.get(u.key, []) for r in repos)
+        decision = "decided" if decided else "pending" if is_pending else "none"
+        loc = fixes.get(u.key, {})
+        for cluster in sorted({w["cluster"] for w in u.workloads}):
+            key = (u.band, cluster, decision, loc.get("where", "none"), "true" if loc.get("late") else "false")
+            counts[key] = counts.get(key, 0) + 1
+    return [(*k, n) for k, n in sorted(counts.items())]
+
+
+def _cve_decisions_expiring():
+    """Decisions in force that expire within 7 days, by band at decision time."""
+    from datetime import timedelta
+
+    from core.cve.decisions import in_force
+
+    soon = timezone.localdate() + timedelta(days=7)
+    counts: dict[str, int] = {}
+    for d in in_force():
+        if d.expires <= soon:
+            counts[d.band or "unknown"] = counts.get(d.band or "unknown", 0) + 1
+    return sorted(counts.items())
+
+
+def _gate_candidates():
+    from core.models import CandidateRelease
+
+    return list(CandidateRelease.objects.values_list("state").annotate(n=Count("id")).order_by("state"))
+
+
+def _gate_blocked_oldest_seconds():
+    from core.models import CandidateRelease
+
+    oldest = CandidateRelease.objects.filter(state="blocked").aggregate(m=Min("blocked_since"))["m"]
+    return (timezone.now() - oldest).total_seconds() if oldest else 0.0
+
+
+def _gate_break_glass():
+    """1 while releases evaluated in the last 26 h came through the mirror's break-glass mode."""
+    from datetime import timedelta
+
+    from core.models import CandidateRelease
+
+    since = timezone.now() - timedelta(hours=26)
+    return 1.0 if CandidateRelease.objects.filter(break_glass=True, evaluated_at__gte=since).exists() else 0.0
+
+
 _METRIC_DESCRIPTORS = (
     ("kubeposture_findings_open",
      "Open findings (excludes accepted / false-positive overlays).",
@@ -203,6 +277,21 @@ _METRIC_DESCRIPTORS = (
     ("kubeposture_osv_advisories_total",
      "OSV vulnerability advisories held, by OSV ecosystem and withdrawn flag.",
      ["ecosystem", "withdrawn"]),
+    ("kubeposture_cve_units",
+     "Deployed Immediate / OOB vulnerability units, by decision, fix location and lateness.",
+     ["band", "cluster", "decision", "fix", "late"]),
+    ("kubeposture_cve_decisions_expiring",
+     "Decisions in force that expire within 7 days, by band.",
+     ["band"]),
+    ("kubeposture_gate_candidates",
+     "Candidate releases the mirror gate has seen, by state.",
+     ["state"]),
+    ("kubeposture_gate_candidates_blocked_oldest_seconds",
+     "Age of the oldest blocked candidate release (0 when none).",
+     []),
+    ("kubeposture_gate_break_glass",
+     "1 when a release evaluated in the last 26 h came through break-glass.",
+     []),
 )
 
 
@@ -329,3 +418,34 @@ class KubePostureCollector:
         for ecosystem, withdrawn, n in cached("osv_advisories_total", _osv_advisories_total):
             g.add_metric([ecosystem, withdrawn], n)
         yield g
+
+        ttl = cve_ttl_seconds()
+        g = _family("kubeposture_cve_units")
+        for band, cluster, decision, fix, late, n in cached("cve_units", _cve_units, ttl=ttl):
+            g.add_metric([band, cluster, decision, fix, late], n)
+        yield g
+
+        g = _family("kubeposture_cve_decisions_expiring")
+        for band, n in cached("cve_decisions_expiring", _cve_decisions_expiring):
+            g.add_metric([band], n)
+        yield g
+
+        g = _family("kubeposture_gate_candidates")
+        for state, n in cached("gate_candidates", _gate_candidates, ttl=queue_ttl_seconds()):
+            g.add_metric([state], n)
+        yield g
+
+        g = _family("kubeposture_gate_candidates_blocked_oldest_seconds")
+        g.add_metric([], cached("gate_blocked_oldest", _gate_blocked_oldest_seconds, ttl=queue_ttl_seconds()))
+        yield g
+
+        g = _family("kubeposture_gate_break_glass")
+        g.add_metric([], cached("gate_break_glass", _gate_break_glass, ttl=queue_ttl_seconds()))
+        yield g
+
+
+def _family(name: str) -> GaugeMetricFamily:
+    for n, doc, labels in _METRIC_DESCRIPTORS:
+        if n == name:
+            return GaugeMetricFamily(n, doc, labels=labels)
+    raise KeyError(name)

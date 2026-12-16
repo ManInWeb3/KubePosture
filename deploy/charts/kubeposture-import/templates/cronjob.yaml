@@ -47,8 +47,7 @@ spec:
               resources:
                 {{- toYaml .Values.resources | nindent 16 }}
               volumeMounts:
-                - name: tmp
-                  mountPath: /tmp
+                {{- include "kubeposture-import.volumeMounts" . | nindent 16 }}
           volumes:
             {{- include "kubeposture-import.tmpVolume" . | nindent 12 }}
           {{- with .Values.nodeSelector }}

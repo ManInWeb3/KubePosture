@@ -226,6 +226,36 @@
       "$ref": "#/definitions/stringMap",
       "required": []
     },
+    "projectedToken": {
+      "additionalProperties": false,
+      "description": "Authenticate with a projected ServiceAccount token instead of `token`: KubePosture\nverifies it against the cluster's OIDC issuer (a TrustedIdentity of scope ingest bound to\nthis cluster). When enabled, `token` is not used. docs/components.md.",
+      "properties": {
+        "audience": {
+          "default": "kubeposture",
+          "description": "Audience KubePosture expects; never the API server's own audience.",
+          "title": "audience",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "title": "enabled",
+          "type": "boolean"
+        },
+        "expirationSeconds": {
+          "default": 600,
+          "description": "Lifetime; the kubelet rotates it at 80 %.",
+          "minimum": 600,
+          "title": "expirationSeconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "audience"
+      ],
+      "title": "projectedToken",
+      "type": "object"
+    },
     "relevanceFilter": {
       "default": true,
       "description": "Relevance filter: drop scan reports for images that are not\ncurrently running (Trivy keeps a report for every historical\nReplicaSet) and for workloads no longer in the snapshot. The central\nwould skip or hide those anyway; shipping them is pure cost. Set to\nfalse as an escape hatch while investigating a digest mismatch\n(coverage ratio unexpectedly low) — no central change needed.",
@@ -372,6 +402,7 @@
     "clusterName",
     "kubepostureUrl",
     "token",
+    "projectedToken",
     "import",
     "initialRun",
     "relevanceFilter",

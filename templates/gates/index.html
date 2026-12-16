@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}Gates — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gate candidates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Configuration and approvals</li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Gates" %}
+  <p class="mb-0">The gates configuration is declared in deployment values (<code>GATES_CONFIG_FILE</code>) and
+  read-only here: a change is a reviewed change to those values. Every verdict carries this hash and the scorer
+  version, so a changed verdict can be traced to a config or scorer change.</p>
+{% endhelp %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Waiting for approval</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Unit</th><th>Status</th><th>Expires</th><th>Band</th><th>Images</th><th>Decided by</th><th></th></tr></thead>
+      <tbody>
+        {% for d in pending %}
+        <tr><td class="font-monospace small">{{ d.unit }}</td><td>{{ d.status }}</td><td>{{ d.expires }}</td><td>{{ d.band }}</td>
+          <td class="small">{{ d.images|join:", "|default:"all" }}</td><td>{{ d.by }}</td>
+          <td>{% if can_decide %}<form method="post" action="{% url 'gates-decision-approve' d.id %}" class="m-0">{% csrf_token %}
+            <button class="btn btn-sm btn-outline-primary">Approve</button></form>{% endif %}</td></tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted">Nothing waits for approval.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Configuration</h3></div>
+  <div class="card-body">
+    <p class="small text-muted">From <code>{{ config_file }}</code> · hash <code>{{ config_hash }}</code> · scorer <code>{{ scorer_version }}</code></p>
+    <pre class="mb-0">{{ config }}</pre>
+  </div>
+</div>
+{% endblock %}
