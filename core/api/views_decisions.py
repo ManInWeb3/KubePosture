@@ -19,7 +19,7 @@ def _decision_json(d: UnitDecision) -> dict:
 
 
 def _refused(exc: DecisionError) -> Response:
-    return Response({"error": "bad_request", "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"error": "bad_request", "detail": exc.detail}, status=status.HTTP_400_BAD_REQUEST)
 
 
 _FORBIDDEN = {"error": "forbidden", "detail": "not a member of decisions.roles"}

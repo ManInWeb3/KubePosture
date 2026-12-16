@@ -46,7 +46,7 @@ def gate_evaluate(request):
     try:
         req = gate.parse_request(request.data)
     except gate.GateInputError as exc:
-        return _bad(str(exc))
+        return _bad(exc.detail)
     recorder = may_record(request)
     if not req["dry_run"] and not recorder:
         return Response({"error": "forbidden", "detail": "this identity may only send dry runs"},
@@ -76,7 +76,7 @@ def gate_pushed(request):
     try:
         release = gate.pushed(request.data)
     except gate.GateInputError as exc:
-        return _bad(str(exc))
+        return _bad(exc.detail)
     except CandidateRelease.DoesNotExist:
         return Response({"error": "not_found", "detail": "never evaluated"}, status=status.HTTP_404_NOT_FOUND)
     return Response({"release": gate.release_dict(release)})
@@ -94,4 +94,4 @@ def gate_report(request):
     try:
         return Response(gate.report(name, version, env))
     except gate.GateInputError as exc:
-        return _bad(str(exc))
+        return _bad(exc.detail)

@@ -26,14 +26,14 @@ def canonical_repo(repo: str) -> str:
         if prefix and repo.startswith(prefix):
             repo = repo[len(prefix):]
             break
-    first = repo.split("/", 1)[0]
-    if "/" not in repo or not ("." in first or ":" in first or first == "localhost"):
-        repo = f"docker.io/{repo}"
-    if repo.startswith(("index.docker.io/", "registry-1.docker.io/")):
-        repo = "docker.io/" + repo.split("/", 1)[1]
-    if repo.startswith("docker.io/") and repo.count("/") == 1:
-        repo = "docker.io/library/" + repo.split("/", 1)[1]
-    return repo
+    host, slash, path = repo.partition("/")
+    if not slash or not ("." in host or ":" in host or host == "localhost"):
+        host, path = "docker.io", repo
+    elif host in ("index.docker.io", "registry-1.docker.io"):
+        host = "docker.io"
+    if host == "docker.io" and "/" not in path:
+        path = f"library/{path}"
+    return f"{host}/{path}"
 
 
 def glob_regex(pattern: str) -> str:

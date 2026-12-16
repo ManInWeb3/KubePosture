@@ -295,6 +295,24 @@ def test_gates_pages_and_decide_from_a_candidate(client):
     assert d.images == ["ghcr.io/up/api"] and d.decided_by == "viewer"
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("target, lands_on", [
+    ("/gates/candidates/7/", "/gates/candidates/7/"),
+    ("", "/gates/"),
+    ("//evil.example/x", "/gates/"),
+    ("/\\evil.example/x", "/gates/"),  # browsers read "/\" as "//"
+    ("https://evil.example/x", "/gates/"),
+    ("javascript:alert(1)", "/gates/"),
+])
+def test_approving_returns_only_to_a_page_of_this_site(client, target, lands_on):
+    d = UnitDecision.objects.create(unit_key="CVE-2026-0001|openssl", status="accepted", band="immediate",
+                                    expires=timezone.localdate() + timedelta(days=5), decided_by="a@x",
+                                    reason="No fixed package yet")
+    client.force_login(User.objects.create_user("viewer", password="x"))
+    r = client.post(f"/gates/decisions/{d.id}/approve/", {"next": target})
+    assert (r.status_code, r["Location"]) == (302, lands_on)
+
+
 # ── MCP ──────────────────────────────────────────────────────────
 
 

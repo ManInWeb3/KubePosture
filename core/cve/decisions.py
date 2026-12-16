@@ -34,7 +34,11 @@ from core.models import UnitDecision
 
 
 class DecisionError(ValueError):
-    pass
+    """A refused decision. `detail` is written for the person deciding and is what the API returns."""
+
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
 
 
 @dataclass(frozen=True)

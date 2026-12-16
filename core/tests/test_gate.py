@@ -16,7 +16,7 @@ from core import gates, oidc
 from core.constants import Category, Environment, PriorityBand, Severity, Source
 from core.cve import assess, candidates, decisions, export, fixes
 from core.cve.decisions import DecisionError, Target
-from core.cve.repos import bare_purl
+from core.cve.repos import bare_purl, canonical_repo
 from core.cve.units import build_units
 from core.models import (
     CandidateRelease,
@@ -548,7 +548,8 @@ def test_gate_input_is_strict(client, identities, key, settings):
         return client.post(EVALUATE, body, content_type="application/json", **_bearer(main), **extra)
 
     # A severity the scorer does not know would score as the lowest and pass.
-    assert post(finding={"severity": "important"}).status_code == 400
+    r = post(finding={"severity": "important"})
+    assert r.status_code == 400 and r.json()["detail"].startswith("images[0].findings[0].severity: one of")
     r = post(finding={"severity": " Critical "})
     assert r.status_code == 200 and r.json()["images"][0]["findings"][0]["severity"] == "critical"
     assert post(finding={"severity": None}).json()["images"][0]["findings"][0]["severity"] == "unknown"
@@ -576,7 +577,7 @@ def test_a_pushed_release_keeps_its_place_and_blocked_time_is_kept(client, ident
     r = client.post("/api/v1/gate/pushed/", {"source": "ghcr.io/up/api", "version": "1.1", "state": "quarantine",
                                              "run_url": "javascript:alert(1)"}, content_type="application/json",
                     **_bearer(main))
-    assert r.status_code == 400
+    assert r.status_code == 400 and r.json()["detail"] == "run_url: an https:// address"
     _evaluate(client, main, _body([LOW]))
     rel.refresh_from_db()
     assert rel.state == "quarantine"  # judged again: still in the mirror
@@ -704,6 +705,27 @@ def test_an_ingest_identity_without_a_cluster_writes_nothing(client, identities,
     r = client.post("/api/v1/cluster-metadata/sync/", {"cluster": "prod-1"}, content_type="application/json",
                     **_bearer(tok))
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize("spelled, canonical", [
+    ("nginx", "docker.io/library/nginx"),
+    ("nginx:1.27@sha256:abc", "docker.io/library/nginx"),
+    ("timberio/vector", "docker.io/timberio/vector"),
+    ("docker.io/nginx", "docker.io/library/nginx"),
+    ("index.docker.io/nginx", "docker.io/library/nginx"),
+    ("registry-1.docker.io/library/nginx", "docker.io/library/nginx"),
+    ("docker.io/timberio/vector:0.50.0", "docker.io/timberio/vector"),
+    ("ghcr.io/up/api", "ghcr.io/up/api"),
+    ("localhost:5000/api:1", "localhost:5000/api"),
+    ("localhost/api", "localhost/api"),
+    # Docker Hub's name elsewhere in the reference is a path, not the registry.
+    ("ghcr.io/docker.io/nginx", "ghcr.io/docker.io/nginx"),
+    ("evil.example/docker.io/library/nginx", "evil.example/docker.io/library/nginx"),
+    ("docker.io.evil.example/nginx", "docker.io.evil.example/nginx"),
+    ("ghcr.io/", "ghcr.io/"),
+])
+def test_a_repository_has_one_spelling(spelled, canonical):
+    assert canonical_repo(spelled) == canonical
 
 
 @pytest.mark.django_db

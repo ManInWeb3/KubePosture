@@ -57,7 +57,11 @@ _ESCALATION = frozenset(HOST_ESCAPE_SIGNALS) | frozenset(RBAC_ELEVATION_SIGNALS)
 
 
 class GateInputError(ValueError):
-    pass
+    """A refused request. `detail` is written for the caller and is what the API returns."""
+
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
 
 
 # ── Input ────────────────────────────────────────────────────────

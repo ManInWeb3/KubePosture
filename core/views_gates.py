@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 
 from core import gates
@@ -73,12 +74,12 @@ class DecisionApproveView(LoginRequiredMixin, View):
         d = UnitDecision.objects.filter(pk=pk).first()
         if d is None:
             raise Http404
-        back = request.POST.get("next") or "gates"
+        back = request.POST.get("next") or ""
         try:
             decisions.approve(d, request.user)
             messages.success(request, f"Approved {d.unit_key}.")
         except DecisionError as exc:
             messages.error(request, str(exc))
-        if back.startswith("/") and not back.startswith("//"):
+        if url_has_allowed_host_and_scheme(back, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
             return redirect(back)
         return redirect("gates")
