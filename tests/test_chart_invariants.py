@@ -47,7 +47,9 @@ def test_every_importer_pod_template_gets_the_shared_env_and_tmp_volume():
         text = (IMPORTER / "templates" / name).read_text()
         assert 'include "kubeposture-import.containerEnv"' in text, name
         assert 'include "kubeposture-import.tmpVolume"' in text, name
-        assert "mountPath: /tmp" in text, name
+        assert 'include "kubeposture-import.volumeMounts"' in text, name
+    mounts = helpers.split('define "kubeposture-import.volumeMounts"')[1].split("{{- end }}\n{{- end }}")[0]
+    assert "mountPath: /tmp" in mounts
 
 
 def test_central_chart_carries_the_bundle_settings():
@@ -111,7 +113,8 @@ def test_migrations_are_applied_once_per_release_by_the_setup_job():
     assert "setup_rbac" not in block and "createsuperuser" not in block
     assert "toYaml .Values.migration.resources" in block
 
-    for name in ("deployment-web.yaml", "deployment-worker.yaml"):
+    # _serving.tpl: the web, ingest and gate Deployments (deployment-web.yaml renders them).
+    for name in ("_serving.tpl", "deployment-worker.yaml"):
         text = (templates / name).read_text()
         assert 'include "kubeposture.waitForMigrations"' in text, name
         assert text.index('include "kubeposture.waitForDb"') < text.index('include "kubeposture.waitForMigrations"'), (
@@ -151,7 +154,7 @@ def test_central_tmp_is_a_bounded_disk_backed_emptydir():
     mounts = helpers.split('define "kubeposture.volumeMounts"')[1].split("{{- end }}\n\n")[0]
     assert "mountPath: /tmp" in mounts
 
-    for name in ("deployment-web.yaml", "deployment-worker.yaml", "job-setup.yaml",
+    for name in ("_serving.tpl", "deployment-worker.yaml", "job-setup.yaml",
                  "cronjobs.yaml"):
         text = (CENTRAL / "templates" / name).read_text()
         assert 'include "kubeposture.volumes"' in text, f"{name}: must use the shared volumes helper"

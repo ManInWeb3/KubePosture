@@ -47,6 +47,7 @@ class HttpClient:
         base_url: str,
         token: str,
         *,
+        token_file: str = "",
         timeout: int = HTTP_TIMEOUT_DEFAULT,
         max_attempts: int = HTTP_MAX_ATTEMPTS,
         base_delay: float = HTTP_RETRY_BASE_DELAY,
@@ -57,6 +58,7 @@ class HttpClient:
     ):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.token_file = token_file
         self.timeout = timeout
         self.max_attempts = max_attempts
         self.base_delay = base_delay
@@ -102,6 +104,10 @@ class HttpClient:
     # ── internals ──────────────────────────────────────────────────
 
     def _auth(self) -> dict[str, str]:
+        # A projected ServiceAccount token is rotated by the kubelet: read it for every request.
+        if self.token_file:
+            with open(self.token_file, encoding="utf-8") as f:
+                return {"Authorization": f"Bearer {f.read().strip()}"}
         return {"Authorization": f"Bearer {self.token}"}
 
     def _past_deadline(self) -> bool:

@@ -40,8 +40,9 @@ from rest_framework.decorators import (
 from rest_framework.response import Response
 
 from core.api.auth import (
-    IngestBearerAuthentication,
+    INGEST_AUTHENTICATION,
     IsIngestAuthenticated,
+    check_cluster_binding,
     require_cluster,
 )
 from core.constants import ImportMarkState
@@ -74,7 +75,7 @@ def _is_in_flight(cluster: Cluster) -> bool:
 
 
 @api_view(["GET"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 def imports_pending(request):
     """Cheap poll endpoint for the trigger CronJob.
@@ -89,6 +90,7 @@ def imports_pending(request):
             {"error": "query param 'cluster' is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    check_cluster_binding(request, name)
     cluster = Cluster.objects.filter(name=name).first()
     if cluster is None:
         # Idempotent: unknown cluster has no pending request.
@@ -110,7 +112,7 @@ def imports_pending(request):
 
 
 @api_view(["POST"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 def imports_pending_clear(request):
     """Conditional clear of `reimport_requested_at`.
@@ -153,7 +155,7 @@ def imports_pending_clear(request):
 
 
 @api_view(["POST"])
-@authentication_classes([IngestBearerAuthentication])
+@authentication_classes(INGEST_AUTHENTICATION)
 @permission_classes([IsIngestAuthenticated])
 def cluster_metadata_sync(request):
     """Thin upsert: fields not auto-replaced by the inventory parser."""

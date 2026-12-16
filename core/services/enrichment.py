@@ -695,6 +695,11 @@ def fetch_osv() -> int:
         .values_list("ecosystem", flat=True)
         .distinct()
     )
+    # Candidate releases are re-matched after the fetch (core.cve.candidates_osv):
+    # their ecosystems count too, deployed or not.
+    from core.cve.candidates_osv import candidate_ecosystems
+
+    deployed |= candidate_ecosystems()
     osv_ecosystems = sorted({PURL_TO_OSV[e] for e in deployed if e in PURL_TO_OSV})
 
     if not osv_ecosystems:
@@ -777,6 +782,13 @@ def refresh_osv() -> int:
 
     touched = fetch_osv()
     match_osv_vulns()
+    # Candidate releases of the gate get the new advisories too (docs/gate.md).
+    try:
+        from core.cve.candidates_osv import rematch
+
+        rematch()
+    except Exception:  # never let the gate's lane fail the runtime refresh
+        log.exception("gate.osv_rematch_failed")
     return touched
 
 

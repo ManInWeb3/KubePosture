@@ -1,0 +1,18 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $c := splitList " " (include "kubeposture.servingComponents" .) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kubeposture.fullname" $ }}-{{ $c }}
+  labels:
+    {{- include "kubeposture.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "kubeposture.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $c }}
+{{- end }}
+{{- end }}

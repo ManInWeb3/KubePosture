@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}Gate candidates — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item active" aria-current="page">Gate candidates</li>
+  <li class="breadcrumb-item"><a href="{% url 'gates' %}">Configuration and approvals</a></li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Gate candidates" %}
+  <p>Releases a mirror pipeline asked the gate about. Its findings are scored in the target
+  environment's context; a finding in a blocking band without a decision in force blocks the release.
+  Open a blocked release to decide its units; the next mirror run then lets it through.</p>
+  <p class="mb-0">States: <strong>blocked</strong>, <strong>allowed</strong> (not copied yet),
+  <strong>quarantine</strong> (copied, waiting out the cooldown), <strong>tagged</strong> (promotable).</p>
+{% endhelp %}
+
+<div class="mb-3">
+  <a class="btn btn-sm {% if not state %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'gates-candidates' %}">All</a>
+  {% for s in states %}
+  <a class="btn btn-sm {% if state == s %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="?state={{ s }}">{{ s }}</a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table table-hover">
+      <thead>
+        <tr><th>Release</th><th>Version</th><th>Kind</th><th>State</th><th>Blocking</th><th>Findings</th><th>Evaluated</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><a href="{% url 'gates-candidate' r.id %}"><strong>{{ r.name }}</strong></a>
+            {% if r.break_glass %}<span class="badge bg-red-lt text-red ms-1">break-glass</span>{% endif %}</td>
+          <td class="font-monospace">{{ r.version }}</td>
+          <td>{{ r.kind }}</td>
+          <td>{% if r.state == "blocked" %}<span class="badge bg-red-lt text-red">blocked</span>{% else %}<span class="badge bg-secondary-lt text-secondary">{{ r.state }}</span>{% endif %}</td>
+          <td>{{ r.blocking }}</td>
+          <td>{{ r.findings }}</td>
+          <td class="text-muted small">{{ r.evaluated_at|default:"" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted">No candidates.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

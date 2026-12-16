@@ -15,6 +15,9 @@ Targets and rationale:
   180 days.
 - **SbomComponent** — components on images that haven't been observed
   recently AND aren't currently deployed anywhere; default 90 days.
+- **CandidateRelease** — releases the gate judged that never reached the
+  mirror (blocked or allowed) and were not judged again; default 120 days.
+  With their images and findings. Releases in the mirror are kept.
 
 `Image` is intentionally NOT pruned (append-only by design per
 [image.py](../models/image.py)). `FindingAction` and `WorkloadSignal`
@@ -30,6 +33,7 @@ from django.utils import timezone
 
 from core.constants import ImportMarkState, IngestQueueStatus
 from core.models import (
+    CandidateRelease,
     Finding,
     Image,
     ImportMark,
@@ -185,3 +189,16 @@ def prune_stale_sbom_components(*, days: int = 90, dry_run: bool = False) -> Pru
     if not dry_run and n:
         qs.delete()
     return PruneResult("sbom_components", n, 0 if dry_run else n)
+
+
+def prune_candidate_releases(*, days: int = 120, dry_run: bool = False) -> PruneResult:
+    """Delete CandidateRelease rows (images and findings cascade) that are not in
+    the mirror and were last evaluated more than `days` ago."""
+    qs = CandidateRelease.objects.filter(
+        state__in=[CandidateRelease.State.BLOCKED, CandidateRelease.State.ALLOWED],
+        evaluated_at__lt=_cutoff(days),
+    )
+    n = qs.count()
+    if not dry_run and n:
+        delete_in_chunks(qs, chunk_size=50)
+    return PruneResult("candidate_releases", n, 0 if dry_run else n)

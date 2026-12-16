@@ -107,6 +107,10 @@ Common environment variables shared across web, worker, cronjobs.
 {{- else }}
   value: {{ .Values.secretKey.value | quote }}
 {{- end }}
+{{- if .Values.gates }}
+- name: GATES_CONFIG_FILE
+  value: /etc/kubeposture/gates/gates.yaml
+{{- end }}
 {{- range $key, $value := .Values.app.env }}
 - name: {{ $key }}
   value: {{ $value | quote }}
@@ -146,6 +150,11 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
   mountPath: /etc/kubeposture/db-ca
   readOnly: true
 {{- end }}
+{{- if .Values.gates }}
+- name: gates
+  mountPath: /etc/kubeposture/gates
+  readOnly: true
+{{- end }}
 {{- end }}
 
 {{- define "kubeposture.volumes" -}}
@@ -159,6 +168,12 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
     items:
       - key: {{ .Values.db.caSecret.key }}
         path: ca.crt
+{{- end }}
+{{- if .Values.gates }}
+# A directory mount, not subPath: the kubelet updates the file in place and the app re-reads it.
+- name: gates
+  configMap:
+    name: {{ include "kubeposture.fullname" . }}-gates
 {{- end }}
 {{- end }}
 

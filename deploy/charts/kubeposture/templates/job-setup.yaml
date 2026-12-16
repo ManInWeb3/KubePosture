@@ -52,6 +52,8 @@ spec:
               python manage.py migrate --noinput
               echo "==> Seeding RBAC groups..."
               python manage.py setup_rbac
+              echo "==> Syncing trusted identities..."
+              python manage.py sync_trusted_identities /etc/kubeposture/trusted-identities/identities.yaml
               echo "==> Ensuring default superuser (no-op if exists)..."
               # createsuperuser --noinput honours DJANGO_SUPERUSER_*
               # env vars; "|| true" so a re-run after the user already
@@ -70,8 +72,14 @@ spec:
             {{- toYaml .Values.setupJob.resources | nindent 12 }}
           volumeMounts:
             {{- include "kubeposture.volumeMounts" . | nindent 12 }}
+            - name: trusted-identities
+              mountPath: /etc/kubeposture/trusted-identities
+              readOnly: true
       volumes:
         {{- include "kubeposture.volumes" . | nindent 8 }}
+        - name: trusted-identities
+          configMap:
+            name: {{ include "kubeposture.fullname" . }}-trusted-identities
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -3,13 +3,12 @@ answers and decisions. What the MCP tools call."""
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.utils import timezone
 
 from core.cve import advisories, govulncheck
-from core.cve.classify import Answer, Facts, classify, max_days
+from core.cve.classify import Answer, Facts, classify
 from core.cve.units import Unit, get_unit
 from core.models import UnitAnswer, UnitDecision
 
@@ -39,9 +38,17 @@ def latest_answers(keys) -> dict[str, dict[str, UnitAnswer]]:
 
 
 def latest_decisions(keys) -> dict[str, UnitDecision]:
-    out = {}
-    for d in UnitDecision.objects.filter(unit_key__in=set(keys)).order_by("created_at"):
+    """unit key → the decision to show for it: the newest in force (core.cve.decisions.in_force),
+    else its newest row (waiting for approval, or expired)."""
+    from core.cve.decisions import in_force
+
+    keys = set(keys)
+    out: dict[str, UnitDecision] = {}
+    for d in UnitDecision.objects.filter(unit_key__in=keys).order_by("created_at", "id"):
         out[d.unit_key] = d
+    for d in sorted(in_force(), key=lambda d: (d.created_at, d.id)):
+        if d.unit_key in keys:
+            out[d.unit_key] = d
     return out
 
 
@@ -84,7 +91,7 @@ def assess_units(units: list[Unit]) -> list[dict]:
             "govulncheck": gv,
             **c.as_dict(),
             "answered": sorted(answers.get(u.key, {})),
-            "decision": _decision_dict(d),
+            "decision": _decision_dict(d, u.band),
         })
     return out
 
@@ -96,13 +103,20 @@ def _answer_dict(a: UnitAnswer) -> dict:
     }
 
 
-def _decision_dict(d: UnitDecision | None) -> dict | None:
+def _decision_dict(d: UnitDecision | None, band: str | None = None) -> dict | None:
+    """`band`: the unit's band now. `in_force` is what the gate and the alerts go by."""
     if d is None:
         return None
+    from core.cve.decisions import outranked
+
+    expired = bool(d.expires and d.expires < timezone.localdate())
+    needs_renewal = outranked(d, band)
     return {
-        "status": d.status, "expires": d.expires.isoformat() if d.expires else None,
-        "reason": d.reason, "by": d.decided_by, "at": d.created_at.isoformat(),
-        "expired": bool(d.expires and d.expires < date.today()),
+        "id": d.id, "status": d.status, "expires": d.expires.isoformat() if d.expires else None,
+        "reason": d.reason, "by": d.decided_by, "at": d.created_at.isoformat(), "images": d.images,
+        "band": d.band, "expired": expired, "pending_approval": not d.approved, "approved_by": d.approved_by,
+        "needs_renewal": needs_renewal,
+        "in_force": bool(d.expires) and not expired and d.approved and not needs_renewal,
     }
 
 
@@ -225,20 +239,11 @@ def record_answer(key: str, kind: str, value: str, *, text: str = "", evidence=N
     return {"recorded": _answer_dict(a), "now": assess_units([u])[0]}
 
 
-_STATUS_CLASS = {"upgrade": "upgrade", "accepted": "accept", "not_affected": "not_affected"}
+def targets_from_units(keys: list[str]) -> list:
+    """decisions.Target per deployed unit key, with its class and canonical repositories."""
+    from core.cve.decisions import Target
+    from core.cve.repos import canonical_repo
 
-
-def decide(keys: list[str], status: str, expires: str, reason: str, *, dry_run: bool = True) -> dict:
-    if status not in _STATUS_CLASS:
-        raise InputError(f"status: one of {sorted(_STATUS_CLASS)}")
-    try:
-        exp = date.fromisoformat(expires)
-    except (TypeError, ValueError):
-        raise InputError("expires: YYYY-MM-DD") from None
-    if exp <= date.today():
-        raise InputError("expires: a date after today")
-    if len((reason or "").strip()) < 20:
-        raise InputError("reason: at least 20 characters, in words a reviewer understands")
     if not keys or len(keys) > 200:
         raise InputError("units: 1 to 200 keys")
     units = []
@@ -248,27 +253,24 @@ def decide(keys: list[str], status: str, expires: str, reason: str, *, dry_run: 
             raise InputError(f"no deployed unit {k!r}")
         units.append(u)
     assessed = {a["key"]: a for a in assess_units(units)}
-    problems = []
-    for u in units:
-        a = assessed[u.key]
-        limit = max_days(_STATUS_CLASS[status], u.band)
-        if a["class"] == "fix_now":
-            limit = min(limit, max_days("fix_now", u.band))
-        if exp > date.today() + timedelta(days=limit):
-            problems.append(f"{u.key}: expires past the {limit}-day limit ({a['class']}, {u.band})")
-        if status == "not_affected" and a["class"] != "not_affected":
-            problems.append(f"{u.key}: not_affected needs govulncheck or a person's evidence first "
-                            f"(class is {a['class']})")
-    if problems:
-        raise InputError("; ".join(problems))
+    return [Target(
+        unit_key=u.key, aliases=tuple(u.aliases), purl=u.purl,
+        images=tuple(sorted({canonical_repo(i["repository"]) for i in u.images})), band=u.band,
+        kev=u.kev, has_fixed_version=bool(u.fixed_versions), vuln_class=assessed[u.key]["class"],
+    ) for u in units]
+
+
+def decide(keys: list[str], status: str, expires: str, reason: str, *, dry_run: bool = True) -> dict:
+    """Decide deployed units as the MCP server's actor (CVE_ACTOR, a KubePosture user who may decide)."""
+    from core.cve import decisions as dec
+
+    try:
+        done = dec.decide(dec.resolve_actor(actor()), keys, status, expires, reason, dry_run=dry_run)
+    except dec.DecisionError as e:
+        raise InputError(str(e)) from None
+    out = {"status": status, "expires": done["expires"].isoformat()}
     if dry_run:
-        return {"dry_run": True, "would_decide": [u.key for u in units], "status": status,
-                "expires": exp.isoformat()}
-    with transaction.atomic():
-        for u in units:
-            UnitDecision.objects.create(
-                unit_key=u.key, status=status, expires=exp, reason=reason.strip(),
-                images=sorted({i["repository"] for i in u.images}), purl=u.purl,
-                aliases=u.aliases, vuln_class=assessed[u.key]["class"], decided_by=actor(),
-            )
-    return {"decided": [u.key for u in units], "status": status, "expires": exp.isoformat()}
+        return out | {"dry_run": True, "would_decide": [t.unit_key for t in done["targets"]],
+                      "needs_approval": [t.unit_key for t in done["targets"] if dec.required_approvers(t.band) >= 2]}
+    return out | {"decided": [d.unit_key for d in done["made"]],
+                  "needs_approval": [d.unit_key for d in done["made"] if d.needs_approval]}

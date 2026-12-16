@@ -179,6 +179,12 @@
                 <span class="nav-link-title">Clusters</span>
               </a>
             </li>
+            <li class="nav-item">
+              <a class="nav-link{% if nav == 'gates' %} active{% endif %}" href="{% url 'gates-candidates' %}" title="Gates — mirror gate candidates, decisions waiting for approval, gates configuration">
+                <span class="nav-link-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16"/><path d="M4 11h16"/><path d="M12 3v18"/></svg></span>
+                <span class="nav-link-title">Gates</span>
+              </a>
+            </li>
             {% if user|is_admin %}
             <li class="nav-item">
               <a class="nav-link{% if nav == 'access' %} active{% endif %}" href="{% url 'user-list' %}" title="Access — admin-only: users + ingest tokens">

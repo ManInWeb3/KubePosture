@@ -84,7 +84,8 @@ def parse_args(argv: list[str] | None = None, env=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="KubePosture importer")
     parser.add_argument("cluster_name")
     parser.add_argument("token", nargs="?", default=None,
-                        help="Bearer token. Falls back to $KUBEPOSTURE_TOKEN.")
+                        help="Bearer token. Falls back to $KUBEPOSTURE_TOKEN; "
+                             "$KUBEPOSTURE_TOKEN_FILE (a projected ServiceAccount token) wins over both.")
     parser.add_argument("--kubeconfig", default=None)
     parser.add_argument("--in-cluster", action="store_true",
                         help="Use in-cluster ServiceAccount config.")
@@ -119,6 +120,7 @@ def parse_args(argv: list[str] | None = None, env=None) -> argparse.Namespace:
 
     args.base_url = env.get("KUBEPOSTURE_URL", "http://localhost:8000")
     args.token = args.token or env.get("KUBEPOSTURE_TOKEN", "")
+    args.token_file = env.get("KUBEPOSTURE_TOKEN_FILE", "")
     args.http_timeout = _env_int(env, "KUBEPOSTURE_HTTP_TIMEOUT", HTTP_TIMEOUT_DEFAULT, warn=_err)
     try:
         args.http_retry_base_delay = float(env.get("KUBEPOSTURE_HTTP_RETRY_BASE_DELAY") or HTTP_RETRY_BASE_DELAY)
@@ -231,7 +233,7 @@ def run_cycle(*, args: argparse.Namespace, by_kind: dict, out=print, err=_err) -
     summary.update(built)
 
     client = HttpClient(
-        args.base_url, args.token, timeout=args.http_timeout,
+        args.base_url, args.token, token_file=args.token_file, timeout=args.http_timeout,
         base_delay=args.http_retry_base_delay, deadline_at=started + args.upload_deadline,
     )
     try:
@@ -255,8 +257,8 @@ def _install_sigterm_handler() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if not args.token:
-        _err("error: token required (positional arg or $KUBEPOSTURE_TOKEN)")
+    if not args.token and not args.token_file:
+        _err("error: token required (positional arg, $KUBEPOSTURE_TOKEN or $KUBEPOSTURE_TOKEN_FILE)")
         return 2
     _install_sigterm_handler()
 
@@ -288,7 +290,7 @@ def _cleanup_failed_jobs(args: argparse.Namespace, kube) -> None:
 
 def _run(args: argparse.Namespace) -> tuple[int, object | None]:
     """One importer run. Returns (rc, kubernetes client module if loaded)."""
-    client = HttpClient(args.base_url, args.token, timeout=args.http_timeout)
+    client = HttpClient(args.base_url, args.token, token_file=args.token_file, timeout=args.http_timeout)
     requested_at: str | None = None
     if args.on_demand_only:
         info = check_pending(client, cluster=args.cluster_name)

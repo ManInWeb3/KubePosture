@@ -149,6 +149,17 @@ app:
     # JWT_AUTH_JWKS_URL: "https://authenticate.pomerium.someorg.xyz/.well-known/pomerium/jwks.json"
     # JWT_AUTH_AUDIENCE: "kubeposture.someorg.xyz"
     # JWT_AUTH_ISSUER: "authenticate.pomerium.someorg.xyz"
+    # -- Password login: on | loopback (only on a port-forward to the pod,
+    # for break-glass) | off. With JWT_AUTH_ENABLED, set loopback.
+    # PASSWORD_LOGIN: "loopback"
+    # -- Static ingest tokens (UI-issued); false once every importer uses
+    # its workload identity (trustedIdentities).
+    # INGEST_TOKENS_ENABLED: "true"
+    # -- Registry prefixes stripped before matching repositories, e.g. a
+    # mirror's "registry.example.com/mirror/".
+    # CVE_MIRROR_PREFIXES: ""
+    # -- Absolute UI URL used in links the gate API returns.
+    # KUBEPOSTURE_PUBLIC_URL: "https://kubeposture.example.com"
     PROMETHEUS_MULTIPROC_DIR: "/tmp/prom_multiproc"
     METRICS_BUSINESS_TTL_SECONDS: "300"   # business gauges cached this long; finding counts only change when imports complete
     # TTL for the in-flight-import "lock". An open/draining ImportMark
@@ -252,6 +263,121 @@ web:
     # maximum: 100
     # @schema
     targetCPUUtilizationPercentage: 80
+
+# ── Components ──────────────────────────────────────────────────
+
+# -- Serve the importer API (ingest) and the CI gate API (gate) from
+# Deployments and Services of their own (`<fullname>-ingest`,
+# `<fullname>-gate`); web then serves only the UI, the read API and admin.
+# Each Service can be exposed to its own audience. docs/components.md.
+components:
+  split: false
+  ingest:
+    # @schema
+    # type: integer
+    # minimum: 0
+    # @schema
+    replicaCount: 2
+    # @schema
+    # $ref: "#/definitions/resources"
+    # @schema
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+  gate:
+    # @schema
+    # type: integer
+    # minimum: 0
+    # @schema
+    replicaCount: 2
+    # @schema
+    # $ref: "#/definitions/resources"
+    # @schema
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+# -- A PodDisruptionBudget per serving component (web, ingest, gate).
+podDisruptionBudget:
+  enabled: false
+  # @schema
+  # type: [integer, string]
+  # @schema
+  minAvailable: 1
+
+# -- Spread each serving component's pods across zones (ScheduleAnyway).
+zoneSpread: false
+
+# -- A NetworkPolicy per serving component: ingress to its app port only
+# from `from` (NetworkPolicyPeer list; empty = nothing), and to the metrics
+# port (monitoring.metricsPort) only from `metricsFrom`. Kubelet probes come
+# from the node; add its CIDR if your CNI does not allow them.
+networkPolicy:
+  enabled: false
+  web:
+    # @schema
+    # type: array
+    # items: {type: object}
+    # @schema
+    from: []
+  ingest:
+    # @schema
+    # type: array
+    # items: {type: object}
+    # @schema
+    from: []
+  gate:
+    # @schema
+    # type: array
+    # items: {type: object}
+    # @schema
+    from: []
+  # @schema
+  # type: array
+  # items: {type: object}
+  # @schema
+  metricsFrom: []
+
+# @schema
+# type: array
+# items:
+#   type: object
+#   required: [name, scope, issuer, audience, subject]
+#   properties:
+#     name: {type: string, minLength: 1}
+#     scope: {type: string, enum: [ingest, gate]}
+#     issuer: {type: string, pattern: '^https://'}
+#     audience: {type: string, minLength: 1}
+#     subject: {type: string, minLength: 1}
+#     cluster: {type: string}
+#     claims: {type: object}
+#     may_record: {type: boolean}
+#     jwks_url: {type: string}
+#     jwks: {type: object}
+#     max_lifetime_seconds: {type: integer, minimum: 60}
+#     enabled: {type: boolean}
+# @schema
+# -- OIDC identities allowed to call ingest (a cluster's ServiceAccount
+# token, bound to that cluster) or gate (a CI job). Synced by the setup Job;
+# the list is the whole truth. docs/components.md#workload-identity.
+trustedIdentities: []
+
+# @schema
+# type: object
+# additionalProperties: true
+# @schema
+# -- Gates configuration (mirror gate, decision limits and approvers, SLA,
+# promotion paths); empty = built-in defaults. Mounted as GATES_CONFIG_FILE
+# and shown read-only on the Gates page. docs/gate.md#configuration.
+gates: {}
 
 # ── Queue Worker CronJob ────────────────────────────────────────
 
@@ -715,6 +841,25 @@ monitoring:
     # $ref: "#/definitions/stringMap"
     # @schema
     labels: {}                  # extra labels for Prometheus selector matching, e.g. release: kube-prometheus
+    # @schema
+    # type: array
+    # items:
+    #   type: object
+    # @schema
+    # -- Endpoint metricRelabelings. The gauges carry a `cluster` label; a
+    # scraper that sets its own `cluster` (e.g. vmagent remoteWrite.label)
+    # overwrites it, so rename it here (sourceLabels [cluster] → kp_cluster,
+    # then labeldrop cluster).
+    metricRelabelings: []
+  # @schema
+  # type: integer
+  # minimum: 0
+  # maximum: 65535
+  # @schema
+  # -- Serve /metrics on this port only (a second gunicorn listener, also a
+  # Service port named metrics); 0 = on the app port. Keeps /metrics off
+  # whatever exposes the app port.
+  metricsPort: 0
 
 # ── Pod config ─────────────────────────────────────────────────
 

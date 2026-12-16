@@ -7,6 +7,7 @@ See .env.example for available settings.
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 env = environ.Env(
     DEBUG=(bool, False),
@@ -45,9 +46,41 @@ INSTALLED_APPS = [
     "core",
 ]
 
+# ── Component ───────────────────────────────────────────────────
+# One image, one Deployment per audience, each serving only its own routes
+# (docs/components.md): `web` the UI, read API, admin and login (people);
+# `ingest` the importer API; `gate` the gate API (CI pipelines); `all` every
+# route in one process (the default, and what a single Deployment runs).
+KUBEPOSTURE_COMPONENT = env.str("KUBEPOSTURE_COMPONENT", default="all")
+_URLCONFS = {
+    "all": "kubeposture.urls",
+    "web": "kubeposture.urls_web",
+    "ingest": "kubeposture.urls_ingest",
+    "gate": "kubeposture.urls_gate",
+}
+if KUBEPOSTURE_COMPONENT not in _URLCONFS:
+    raise ImproperlyConfigured(
+        f"KUBEPOSTURE_COMPONENT={KUBEPOSTURE_COMPONENT!r}: one of {sorted(_URLCONFS)}"
+    )
+_API_ONLY = KUBEPOSTURE_COMPONENT in ("ingest", "gate")
+
+# Non-zero: /metrics is served on this port only, and that port serves nothing
+# else but the probes (gunicorn binds it as a second listener).
+METRICS_PORT = env.int("METRICS_PORT", default=0)
+
+# Password login (the form at /accounts/login/ and /admin/login/):
+#   on        always (no SSO in front)
+#   loopback  only for requests from 127.0.0.1 with no X-Forwarded-For:
+#             `kubectl port-forward` reaches it, a proxy or a Service does not
+#   off       never; SSO (JWT_AUTH_ENABLED) is the only way in
+PASSWORD_LOGIN = env.str("PASSWORD_LOGIN", default="on")
+if PASSWORD_LOGIN not in ("on", "loopback", "off"):
+    raise ImproperlyConfigured(f"PASSWORD_LOGIN={PASSWORD_LOGIN!r}: on, loopback or off")
+
 # ── Middleware ───────────────────────────────────────────────────
 
 MIDDLEWARE = [
+    "core.middleware.component.MetricsPortMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "core.metrics.middleware.PrometheusMetricsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -59,8 +92,18 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+if _API_ONLY:
+    # Bearer-token APIs only: no sessions, cookies, CSRF or user lookup.
+    MIDDLEWARE = [
+        "core.middleware.component.MetricsPortMiddleware",
+        "django.middleware.security.SecurityMiddleware",
+        "core.metrics.middleware.PrometheusMetricsMiddleware",
+        "django.middleware.common.CommonMiddleware",
+    ]
+    # The admin app stays installed (models, migrations); it is not routed here.
+    SILENCED_SYSTEM_CHECKS = ["admin.E408", "admin.E409", "admin.E410"]
 
-ROOT_URLCONF = "kubeposture.urls"
+ROOT_URLCONF = _URLCONFS[KUBEPOSTURE_COMPONENT]
 
 # ── Templates ───────────────────────────────────────────────────
 
@@ -232,6 +275,9 @@ IMPORT_KEEP_FAILED_PAYLOADS = env.bool("IMPORT_KEEP_FAILED_PAYLOADS", default=Fa
 # harness scenarios that inline an inventory envelope.
 DATA_UPLOAD_MAX_MEMORY_SIZE = env.int("DATA_UPLOAD_MAX_MEMORY_SIZE", default=16 * 1024 * 1024)
 
+# Dates (a decision's expiry, "today") are UTC days, whatever the host's zone.
+TIME_ZONE = "UTC"
+
 # ── Inventory exposure ─────────────────────────────────────────
 
 # Ingress class names to treat as non-public when computing
@@ -255,6 +301,25 @@ CVE_OWN_IMAGE_PREFIXES = env.list("CVE_OWN_IMAGE_PREFIXES", default=[])
 CVE_EXCEPTION_OWNER = env.str("CVE_EXCEPTION_OWNER", default="security")
 # The person running the MCP server: author of answers and decisions ("agent for <actor>" for drafts).
 CVE_ACTOR = env.str("CVE_ACTOR", default="")
+# Registry prefixes a mirror serves upstream repositories under, stripped to compare a running
+# image with the upstream repository a pipeline scanned, e.g. "123.dkr.ecr.x.amazonaws.com/mirror/".
+CVE_MIRROR_PREFIXES = env.list("CVE_MIRROR_PREFIXES", default=[])
+
+# ── Gate and workload identity (docs/gate.md, docs/components.md) ─
+# The gates configuration (YAML): target context, blocking bands, decision limits and
+# approvers, SLAs, promotion soaks. Empty: the built-in defaults (core.gates.DEFAULTS).
+GATES_CONFIG_FILE = env.str("GATES_CONFIG_FILE", default="")
+# The largest evaluate request the gate reads (findings and package lists of a release's images).
+GATE_MAX_BODY_BYTES = env.int("GATE_MAX_BODY_BYTES", default=64 * 1024 * 1024)
+# Static ingest tokens accepted next to workload identities. Turn off once every importer
+# authenticates with its cluster's service account token.
+INGEST_TOKENS_ENABLED = env.bool("INGEST_TOKENS_ENABLED", default=True)
+OIDC_JWKS_CACHE_TTL = env.int("OIDC_JWKS_CACHE_TTL", default=3600)
+OIDC_HTTP_TIMEOUT = env.int("OIDC_HTTP_TIMEOUT", default=5)
+# Tests and local issuers only.
+OIDC_ALLOW_HTTP = env.bool("OIDC_ALLOW_HTTP", default=False)
+# Public base URL of the web UI, for links in gate verdicts and reports.
+KUBEPOSTURE_PUBLIC_URL = env.str("KUBEPOSTURE_PUBLIC_URL", default="")
 
 # ── Security (production) ───────────────────────────────────────
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 
+from django.conf import settings
 from django.http import HttpResponse
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -35,7 +36,9 @@ def metrics_view(request):
     if "PROMETHEUS_MULTIPROC_DIR" in os.environ:
         registry = CollectorRegistry()
         multiprocess.MultiProcessCollector(registry)
-        registry.register(_BUSINESS_COLLECTOR)
+        # Business gauges from web only: ingest and gate pods would repeat the same DB-wide numbers.
+        if getattr(settings, "KUBEPOSTURE_COMPONENT", "all") in ("all", "web"):
+            registry.register(_BUSINESS_COLLECTOR)
         body = generate_latest(registry)
     else:
         body = generate_latest(REGISTRY)

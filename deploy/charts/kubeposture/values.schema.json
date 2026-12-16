@@ -181,6 +181,60 @@
       "title": "app",
       "type": "object"
     },
+    "components": {
+      "additionalProperties": false,
+      "description": "Serve the importer API (ingest) and the CI gate API (gate) from\nDeployments and Services of their own (`\u003cfullname\u003e-ingest`,\n`\u003cfullname\u003e-gate`); web then serves only the UI, the read API and admin.\nEach Service can be exposed to its own audience. docs/components.md.",
+      "properties": {
+        "gate": {
+          "additionalProperties": false,
+          "properties": {
+            "replicaCount": {
+              "default": 2,
+              "minimum": 0,
+              "title": "replicaCount",
+              "type": "integer"
+            },
+            "resources": {
+              "$ref": "#/definitions/resources",
+              "required": []
+            }
+          },
+          "required": [],
+          "title": "gate",
+          "type": "object"
+        },
+        "ingest": {
+          "additionalProperties": false,
+          "properties": {
+            "replicaCount": {
+              "default": 2,
+              "minimum": 0,
+              "title": "replicaCount",
+              "type": "integer"
+            },
+            "resources": {
+              "$ref": "#/definitions/resources",
+              "required": []
+            }
+          },
+          "required": [],
+          "title": "ingest",
+          "type": "object"
+        },
+        "split": {
+          "default": false,
+          "title": "split",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "split",
+        "ingest",
+        "gate"
+      ],
+      "title": "components",
+      "type": "object"
+    },
     "cronJobs": {
       "additionalProperties": {
         "$ref": "#/definitions/cronJob"
@@ -257,6 +311,13 @@
       "description": "Override the full release-qualified resource name.",
       "title": "fullnameOverride",
       "type": "string"
+    },
+    "gates": {
+      "additionalProperties": true,
+      "description": "Gates configuration (mirror gate, decision limits and approvers, SLA,\npromotion paths); empty = built-in defaults. Mounted as GATES_CONFIG_FILE\nand shown read-only on the Gates page. docs/gate.md#configuration.",
+      "required": [],
+      "title": "gates",
+      "type": "object"
     },
     "global": {
       "description": "Global values are values that can be accessed from any chart or subchart by exactly the same name.",
@@ -428,6 +489,14 @@
           "title": "enabled",
           "type": "boolean"
         },
+        "metricsPort": {
+          "default": 0,
+          "description": "Serve /metrics on this port only (a second gunicorn listener, also a\nService port named metrics); 0 = on the app port. Keeps /metrics off\nwhatever exposes the app port.",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "metricsPort",
+          "type": "integer"
+        },
         "serviceMonitor": {
           "additionalProperties": false,
           "properties": {
@@ -440,6 +509,15 @@
             "labels": {
               "$ref": "#/definitions/stringMap",
               "required": []
+            },
+            "metricRelabelings": {
+              "description": "Endpoint metricRelabelings. The gauges carry a `cluster` label; a\nscraper that sets its own `cluster` (e.g. vmagent remoteWrite.label)\noverwrites it, so rename it here (sourceLabels [cluster] → kp_cluster,\nthen labeldrop cluster).",
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "title": "metricRelabelings",
+              "type": "array"
             },
             "scrapeTimeout": {
               "default": "10s",
@@ -466,6 +544,81 @@
       "title": "nameOverride",
       "type": "string"
     },
+    "networkPolicy": {
+      "additionalProperties": false,
+      "description": "A NetworkPolicy per serving component: ingress to its app port only\nfrom `from` (NetworkPolicyPeer list; empty = nothing), and to the metrics\nport (monitoring.metricsPort) only from `metricsFrom`. Kubelet probes come\nfrom the node; add its CIDR if your CNI does not allow them.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "enabled",
+          "type": "boolean"
+        },
+        "gate": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "title": "from",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "gate",
+          "type": "object"
+        },
+        "ingest": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "title": "from",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "ingest",
+          "type": "object"
+        },
+        "metricsFrom": {
+          "items": {
+            "required": [],
+            "type": "object"
+          },
+          "title": "metricsFrom",
+          "type": "array"
+        },
+        "web": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "title": "from",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "web",
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "web",
+        "ingest",
+        "gate"
+      ],
+      "title": "networkPolicy",
+      "type": "object"
+    },
     "nodeSelector": {
       "$ref": "#/definitions/stringMap",
       "required": []
@@ -473,6 +626,31 @@
     "podAnnotations": {
       "$ref": "#/definitions/stringMap",
       "required": []
+    },
+    "podDisruptionBudget": {
+      "additionalProperties": false,
+      "description": "A PodDisruptionBudget per serving component (web, ingest, gate).",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "enabled",
+          "type": "boolean"
+        },
+        "minAvailable": {
+          "default": 1,
+          "required": [],
+          "title": "minAvailable",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "title": "podDisruptionBudget",
+      "type": "object"
     },
     "podLabels": {
       "$ref": "#/definitions/stringMap",
@@ -602,6 +780,70 @@
         "type": "object"
       },
       "title": "tolerations",
+      "type": "array"
+    },
+    "trustedIdentities": {
+      "description": "OIDC identities allowed to call ingest (a cluster's ServiceAccount\ntoken, bound to that cluster) or gate (a CI job). Synced by the setup Job;\nthe list is the whole truth. docs/components.md#workload-identity.",
+      "items": {
+        "properties": {
+          "audience": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "claims": {
+            "required": [],
+            "type": "object"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "pattern": "^https://",
+            "type": "string"
+          },
+          "jwks": {
+            "required": [],
+            "type": "object"
+          },
+          "jwks_url": {
+            "type": "string"
+          },
+          "max_lifetime_seconds": {
+            "minimum": 60,
+            "type": "integer"
+          },
+          "may_record": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "ingest",
+              "gate"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "scope",
+          "issuer",
+          "audience",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "title": "trustedIdentities",
       "type": "array"
     },
     "web": {
@@ -815,6 +1057,12 @@
       ],
       "title": "worker",
       "type": "object"
+    },
+    "zoneSpread": {
+      "default": false,
+      "description": "Spread each serving component's pods across zones (ScheduleAnyway).",
+      "title": "zoneSpread",
+      "type": "boolean"
     }
   },
   "required": [
@@ -822,6 +1070,10 @@
     "db",
     "app",
     "web",
+    "components",
+    "podDisruptionBudget",
+    "zoneSpread",
+    "networkPolicy",
     "worker",
     "migration",
     "adminUser",

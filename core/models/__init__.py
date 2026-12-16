@@ -4,6 +4,7 @@ from core.models.enrichment import EpssScore, KevEntry
 from core.models.feed_fetch_state import FeedFetchState
 from core.models.finding import Finding
 from core.models.finding_action import FindingAction
+from core.models.gate import CandidateFinding, CandidateImage, CandidateRelease, TrustedIdentity
 from core.models.image import Image
 from core.models.import_mark import ImportMark
 from core.models.ingest_queue import IngestQueue
@@ -22,6 +23,9 @@ from core.models.workload_signal import WorkloadSignal
 
 __all__ = [
     "AdvisoryRecord",
+    "CandidateFinding",
+    "CandidateImage",
+    "CandidateRelease",
     "Cluster",
     "EpssScore",
     "FeedFetchState",
@@ -40,6 +44,7 @@ __all__ = [
     "ScanInconsistency",
     "Snapshot",
     "SupplyChainIoc",
+    "TrustedIdentity",
     "UnitAnswer",
     "UnitDecision",
     "UserPreference",

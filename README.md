@@ -334,7 +334,7 @@ re-run on the same triggers (or just on demand).
 | `match_supply_chain` | on-demand | Re-run the IoC matcher without re-fetching feeds (after seeding test IoCs, or after a matching-logic change) |
 | `reap_safety_net` | hourly | Catches stuck `state=draining` ImportMarks the inline reaper missed; discards imports that can never complete — marks abandoned in `state=open` (importer died before `/imports/<id>/commit/`) and imports whose inventory payload failed — deleting their rows and marking them `reaped` with a `discard_reason` |
 | `snapshot_capture` | daily (after enrichment + reaper) | End-of-day heartbeat at global / cluster / namespace / workload scopes; feeds trend charts |
-| `prune_stale_data` | daily | DB hygiene — prunes `IngestQueue` leftovers (14d; normally empty, see [docs/pruning.md](docs/pruning.md)), `ImportMark` REAPED (90d), `ScanInconsistency` (30d), stale `Finding` rows (180d), `SbomComponent` on long-undeployed images (90d). Configurable per target. |
+| `prune_stale_data` | daily | DB hygiene — prunes `IngestQueue` leftovers (14d; normally empty, see [docs/pruning.md](docs/pruning.md)), `ImportMark` REAPED (90d), `ScanInconsistency` (30d), stale `Finding` rows (180d), `SbomComponent` on long-undeployed images (90d), gate candidates that never reached the mirror (120d). Configurable per target. |
 | `prune_snapshots` | daily or weekly | Deletes Snapshot rows older than `SNAPSHOT_RETENTION_DAYS` (default 365) |
 | `recalculate_priorities` | on-demand or weekly | After a scoring tweak in `core/urgency.py`, or after a bulk enrichment refresh |
 | `reset_runtime_data --yes` | manual only | Wipe runtime tables (workloads / findings / queue / marks / snapshots) while preserving Cluster + IngestToken + EPSS/KEV |

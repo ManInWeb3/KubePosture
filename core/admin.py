@@ -2,6 +2,9 @@
 from django.contrib import admin
 
 from core.models import (
+    CandidateFinding,
+    CandidateImage,
+    CandidateRelease,
     Cluster,
     EpssScore,
     FeedFetchState,
@@ -18,6 +21,7 @@ from core.models import (
     ScanInconsistency,
     Snapshot,
     SupplyChainIoc,
+    TrustedIdentity,
     Workload,
     WorkloadAlias,
     WorkloadImageObservation,
@@ -290,3 +294,49 @@ class IngestQueueAdmin(admin.ModelAdmin):
 
 for _model in (EpssScore, Image, KevEntry):
     admin.site.register(_model)
+
+
+@admin.register(TrustedIdentity)
+class TrustedIdentityAdmin(admin.ModelAdmin):
+    """Rows marked `managed` come from deployment values (sync_trusted_identities) and
+    are overwritten on the next sync; edit those in the values, not here."""
+
+    list_display = ("name", "scope", "cluster", "issuer", "subject", "may_record", "enabled", "managed",
+                    "last_used_at")
+    list_filter = ("scope", "enabled", "managed", "may_record")
+    search_fields = ("name", "issuer", "subject", "cluster")
+    readonly_fields = ("last_used_at", "managed")
+
+
+class _GateRecordAdmin(admin.ModelAdmin):
+    """Written by the gate only: nothing to add by hand."""
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(CandidateRelease)
+class CandidateReleaseAdmin(_GateRecordAdmin):
+    list_display = ("name", "version", "kind", "state", "verdict", "break_glass", "evaluated_at")
+    list_filter = ("state", "kind", "break_glass")
+    search_fields = ("name", "source", "version")
+    readonly_fields = [f.name for f in CandidateRelease._meta.fields]
+
+
+@admin.register(CandidateImage)
+class CandidateImageAdmin(_GateRecordAdmin):
+    list_display = ("repository", "tag", "release", "context")
+    search_fields = ("repository", "tag", "digest")
+    exclude = ("packages",)
+    readonly_fields = ("release", "repository", "tag", "digest", "context")
+
+
+@admin.register(CandidateFinding)
+class CandidateFindingAdmin(_GateRecordAdmin):
+    """A list of its own, paged: one image can hold thousands of findings, too many for an inline."""
+
+    list_display = ("vuln_id", "pkg_name", "image", "severity", "band", "blocking", "origin", "first_seen")
+    list_filter = ("blocking", "band", "origin")
+    search_fields = ("vuln_id", "pkg_name", "image__repository", "image__release__name")
+    list_select_related = ("image",)
+    readonly_fields = [f.name for f in CandidateFinding._meta.fields]
