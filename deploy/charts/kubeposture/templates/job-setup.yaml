@@ -54,6 +54,8 @@ spec:
               python manage.py setup_rbac
               echo "==> Syncing trusted identities..."
               python manage.py sync_trusted_identities /etc/kubeposture/trusted-identities/identities.yaml
+              echo "==> Applying the access configuration..."
+              python manage.py sync_access
               echo "==> Ensuring default superuser (no-op if exists)..."
               # createsuperuser --noinput honours DJANGO_SUPERUSER_*
               # env vars; "|| true" so a re-run after the user already

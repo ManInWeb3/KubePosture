@@ -6,9 +6,10 @@ mode, Cloudflare Access, Authelia jwt mode, Traefik forward-auth + OIDC).
 
 When ``JWT_AUTH_ENABLED`` is true, requests carrying a valid JWT in
 ``JWT_AUTH_HEADER`` are verified against ``JWT_AUTH_JWKS_URL`` and the
-matching Django ``User`` is auto-created (in the ``viewer`` group on
-first login). A session is started so subsequent requests skip the
-verification cost.
+matching Django ``User`` is auto-created. Its role comes from
+``core.access`` (the ``access`` configuration) at every login; with no
+such configuration a new user is a ``viewer``. A session is started so
+subsequent requests skip the verification cost.
 
 Importer paths (``/api/v1/imports/``, ``/api/v1/cluster-metadata/``)
 and probes (``/healthz``, ``/readyz``,
@@ -28,6 +29,8 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.models import Group, User
 from jwt import PyJWKClient, PyJWKClientError
+
+from core import access
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +104,9 @@ class ProxyJWTAuthMiddleware:
             logger.exception("jwt_auth: user provisioning failed")
             return self.get_response(request)
 
+        if user is None:
+            logger.info("jwt_auth: refused, the access configuration gives this user no role")
+            return self.get_response(request)
         # A deactivated account stays out even with a valid upstream JWT.
         if not user.is_active:
             logger.info("jwt_auth: refused inactive user id=%s", user.pk)
@@ -159,20 +165,28 @@ class ProxyJWTAuthMiddleware:
         return None
 
 
-def _get_or_create_user(claims: dict) -> User:
+def _get_or_create_user(claims: dict) -> User | None:
+    """The user of a verified JWT, with the role the access configuration names.
+    None: the configuration gives this email no role and no account exists."""
     email = (claims.get("email") or claims.get("sub") or "").lower().strip()
     if not email:
         raise ValueError("JWT has no email/sub claim")
 
-    # Match by email (case-insensitive) so a pre-existing user created
-    # via `createsuperuser` with a different username (e.g. "admin")
-    # but the same real email is adopted, not duplicated. Pomerium-
-    # provisioned users default to username=email; the email field is
-    # the stable identity either way.
-    user = User.objects.filter(email__iexact=email).first()
+    # The account SSO created (username = the JWT's email, which nobody edits) first;
+    # then by email, but only accounts SSO did not create, so a user made with
+    # `createsuperuser` under another username (e.g. "admin") and the same real email
+    # is adopted, not duplicated. Another SSO account whose email field was changed is
+    # never handed over.
+    user = (User.objects.filter(username__iexact=email).first()
+            or User.objects.filter(email__iexact=email).exclude(username__contains="@").first())
     if user is not None:
+        access.apply(user)
         return user
 
+    managed = access.managed()
+    role = access.role_for(email) if managed else "viewer"
+    if role is None:
+        return None
     name = (claims.get("name") or "").strip()
     first, _, last = name.partition(" ")
     user = User.objects.create(
@@ -184,7 +198,8 @@ def _get_or_create_user(claims: dict) -> User:
     )
     user.set_unusable_password()
     user.save(update_fields=["password"])
-    viewer = Group.objects.filter(name="viewer").first()
-    if viewer is not None:
-        user.groups.add(viewer)
+    if managed:
+        access.apply(user)
+    else:
+        user.groups.add(Group.objects.get_or_create(name=role)[0])
     return user

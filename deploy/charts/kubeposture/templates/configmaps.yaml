@@ -10,9 +10,23 @@ data:
   gates.yaml: |
     {{- toYaml .Values.gates | nindent 4 }}
 {{- end }}
+{{- if .Values.access }}
+---
+# Who has which role (core.access): read at every single sign-on login, and by the
+# setup Job (sync_access) for the users that already exist.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubeposture.fullname" . }}-access
+  labels:
+    {{- include "kubeposture.labels" . | nindent 4 }}
+data:
+  access.yaml: |
+    {{- toYaml .Values.access | nindent 4 }}
+{{- end }}
 ---
 # Read by the setup Job (sync_trusted_identities): the list is the whole truth,
-# so an identity removed here is disabled in KubePosture.
+# so an identity removed here is removed from KubePosture.
 apiVersion: v1
 kind: ConfigMap
 metadata:

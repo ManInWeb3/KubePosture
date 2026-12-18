@@ -11,7 +11,7 @@
 - [JWT proxy auth](auth-jwt-proxy.md) — running behind an authenticating reverse proxy.
 - [CVE triage over MCP](cve-triage.md) — units, facts, suggested class, answers and decisions, exceptions export.
 - [Release gate](gate.md) — CI asks before a release ships: scoring in the target context, scoped decisions with approval, candidates, fix location and ETA.
-- [Components and workload identity](components.md) — web / ingest / gate split, the metrics port, password login, OIDC instead of ingest tokens.
+- [Components and workload identity](components.md) — web / ingest / gate split, the metrics port, password login, OIDC workload identity, roles from configuration.
 
 ## Design (not implemented)
 

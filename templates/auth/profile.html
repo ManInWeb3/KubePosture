@@ -29,7 +29,12 @@
           </div>
           <div class="mb-3">
             <label class="form-label">Email</label>
+            {% if user.is_superuser %}
             <input type="email" name="email" class="form-control" value="{{ user.email }}">
+            {% else %}
+            <input type="email" class="form-control" value="{{ user.email }}" disabled>
+            <small class="form-hint">From single sign-on: your role is looked up by it.</small>
+            {% endif %}
           </div>
           <button type="submit" class="btn btn-primary">Save changes</button>
         </form>

@@ -20,9 +20,9 @@ contract. This module keeps the small side endpoints:
                 than (or equal to) satisfied_at. Mid-import re-clicks
                 survive — a newer request stays pending.
 
-All endpoints require IngestBearerAuthentication. Tokens are not
-cluster-bound — the cluster comes from the payload's `cluster`
-field and is auto-registered on first observation.
+All endpoints require an ingest workload identity (core.api.auth). The
+cluster comes from the payload's `cluster` field, must be the one the
+identity is bound to, and is auto-registered on first observation.
 """
 from __future__ import annotations
 

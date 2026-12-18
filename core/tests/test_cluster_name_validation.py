@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import pytest
 
-from core.api.auth import generate_token
-from core.models import Cluster, IngestToken
+from core.models import Cluster
 
 
 @pytest.fixture
-def token(db) -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="t", token_hash=hashed)
-    return plain
+def token(db, ingest_token) -> str:
+    return ingest_token
 
 
 def _metadata(client, token, name):

@@ -35,6 +35,16 @@
   </div>
 </div>
 
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Who may call the gate</h3></div>
+  <div class="card-body pb-0">
+    <p class="small text-muted">CI jobs trusted by their OIDC token, declared in the chart value
+    <code>trustedIdentities</code> and read-only here. <em>Records verdicts</em>: its verdicts are kept and a push
+    follows them; <em>dry runs and reports</em>: it may only ask.</p>
+  </div>
+  {% include "settings/_identities_table.html" with rows=callers empty="No CI pipeline may call the gate." %}
+</div>
+
 <div class="card">
   <div class="card-header"><h3 class="card-title">Configuration</h3></div>
   <div class="card-body">

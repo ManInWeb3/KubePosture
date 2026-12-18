@@ -1,0 +1,60 @@
+{% extends "settings/index.html" %}
+
+{% block title %}{{ identity.name }} — Service accounts — KubePosture{% endblock %}
+
+{% block access_crumbs %}
+<li class="breadcrumb-item"><a href="{% url 'identity-list' %}">Service accounts</a></li>
+<li class="breadcrumb-item active" aria-current="page">{{ identity.name }}</li>
+{% endblock %}
+
+{% block settings_content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{{ identity.name }}</h3>
+    <div class="card-actions">
+      {% if identity.enabled %}
+        <span class="badge bg-success-lt text-success">Enabled</span>
+      {% else %}
+        <span class="badge bg-secondary-lt text-secondary">Disabled</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    <dl class="row mb-0">
+      <dt class="col-sm-3">API</dt>
+      <dd class="col-sm-9">{{ identity.api }}</dd>
+      <dt class="col-sm-3">Who</dt>
+      <dd class="col-sm-9">{% for line in identity.who %}<div>{{ line }}</div>{% endfor %}</dd>
+      <dt class="col-sm-3">May</dt>
+      <dd class="col-sm-9">{% include "settings/_identity_may.html" with i=identity %}</dd>
+      <dt class="col-sm-3">Signed by</dt>
+      <dd class="col-sm-9">{{ identity.provider }}</dd>
+      <dt class="col-sm-3">Issuer</dt>
+      <dd class="col-sm-9"><code>{{ identity.issuer }}</code></dd>
+      <dt class="col-sm-3">Audience</dt>
+      <dd class="col-sm-9"><code>{{ identity.audience }}</code></dd>
+      <dt class="col-sm-3">Subject</dt>
+      <dd class="col-sm-9"><code>{{ identity.subject }}</code></dd>
+      <dt class="col-sm-3">Other claims</dt>
+      <dd class="col-sm-9">
+        {% for name, value in claims %}
+          <div><code>{{ name }}</code> = <code>{{ value }}</code></div>
+        {% empty %}
+          <span class="text-muted">None</span>
+        {% endfor %}
+      </dd>
+      <dt class="col-sm-3">Keys</dt>
+      <dd class="col-sm-9">{{ identity.keys_source }}</dd>
+      <dt class="col-sm-3">Longest token lifetime</dt>
+      <dd class="col-sm-9">{{ identity.max_lifetime_seconds }} seconds</dd>
+      <dt class="col-sm-3">Last used</dt>
+      <dd class="col-sm-9">{{ identity.last_used_at|date:"Y-m-d H:i"|default:"Never" }}</dd>
+      <dt class="col-sm-3">Last synced</dt>
+      <dd class="col-sm-9">{{ identity.updated_at|date:"Y-m-d H:i" }}</dd>
+    </dl>
+  </div>
+  <div class="card-footer text-muted">
+    Declared in the chart value <code>trustedIdentities</code>; change it there.
+  </div>
+</div>
+{% endblock %}

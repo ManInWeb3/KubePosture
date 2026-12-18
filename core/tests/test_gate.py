@@ -177,15 +177,9 @@ def test_ingest_identity_is_bound_to_its_cluster(client, identities, key):
 
 
 @pytest.mark.django_db
-def test_static_tokens_can_be_switched_off(client, settings):
-    from core.api.auth import generate_token
-    from core.models import IngestToken
-
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="t", token_hash=hashed)
-    assert client.get("/api/v1/imports/pending/?cluster=x", **_bearer(plain)).status_code == 200
-    settings.INGEST_TOKENS_ENABLED = False
-    assert client.get("/api/v1/imports/pending/?cluster=x", **_bearer(plain)).status_code in (401, 403)
+def test_a_bearer_that_is_not_an_oidc_token_is_refused(client, identities):
+    for bearer in ("a-static-secret", "abc.def", ""):
+        assert client.get("/api/v1/imports/pending/?cluster=prod-1", **_bearer(bearer)).status_code in (401, 403)
 
 
 # ── Gates configuration ──────────────────────────────────────────

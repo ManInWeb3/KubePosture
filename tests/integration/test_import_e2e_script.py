@@ -18,7 +18,6 @@ from kubeposture_importer.bundle import BundleWriter
 from kubeposture_importer.http import HttpClient
 from kubeposture_importer.upload import UploadError, commit, upload_bundle
 
-from core.api.auth import generate_token
 from core.constants import ImportDiscardReason, ImportMarkState
 from core.models import (
     Cluster,
@@ -26,7 +25,6 @@ from core.models import (
     Image,
     ImportMark,
     IngestQueue,
-    IngestToken,
     SbomComponent,
     Workload,
     WorkloadSignal,
@@ -46,10 +44,8 @@ SHA_OLD = "sha256:" + "0" * 64
 
 
 @pytest.fixture
-def token() -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="e2e-script", token_hash=hashed)
-    return plain
+def token(ingest_token) -> str:
+    return ingest_token
 
 
 @pytest.fixture

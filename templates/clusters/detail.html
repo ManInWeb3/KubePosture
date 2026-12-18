@@ -112,6 +112,19 @@
       </div>
     </div>
 
+    <!-- Who may import for this cluster -->
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Importer identity</h3></div>
+      <div class="card-body pb-0">
+        {% help "Importer identity" %}
+          <p class="mb-0">The service accounts trusted to write this cluster's imports: the importer sends its
+          ServiceAccount's short-lived token and nothing is stored. Declared in the chart value
+          <code>trustedIdentities</code>, read-only here. With none, no importer can write this cluster.</p>
+        {% endhelp %}
+      </div>
+      {% include "settings/_identities_table.html" with rows=identities hide_cluster=True empty="None: no importer may write this cluster." %}
+    </div>
+
     <!-- Imports -->
     <div class="card mb-3">
       <div class="card-header"><h3 class="card-title">Imports</h3></div>
@@ -284,7 +297,7 @@
           all namespaces, workloads, findings, finding history, snapshots, import marks,
           and queued scan payloads for <code>{{ cluster.name }}</code>.</p>
           <p>Shared data is kept: container images, EPSS/KEV enrichment, the SBOM inventory,
-          and ingest tokens are owned globally, not by one cluster, so they survive.</p>
+          and service accounts are owned globally, not by one cluster, so they survive.</p>
           <p class="mb-0">If the cluster is still being scanned, the next import will simply
           re-create it. Use this for clusters you have decommissioned.</p>
         {% endhelp %}

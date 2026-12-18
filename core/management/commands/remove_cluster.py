@@ -3,7 +3,7 @@
 Drops the Cluster row — cascading to all its namespaces, workloads,
 findings, finding history, snapshots, import marks, scan
 inconsistencies, … — plus the IngestQueue rows that reference it by
-name. Global / shared data (container images, ingest tokens, EPSS/KEV
+name. Global / shared data (container images, service accounts, EPSS/KEV
 enrichment, SBOM inventory, IoC feeds) is preserved. The full rationale
 and the cascade map live in `core/services/cluster_removal.py`.
 

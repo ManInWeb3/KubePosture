@@ -8,7 +8,6 @@ from core.models.gate import CandidateFinding, CandidateImage, CandidateRelease,
 from core.models.image import Image
 from core.models.import_mark import ImportMark
 from core.models.ingest_queue import IngestQueue
-from core.models.ingest_token import IngestToken
 from core.models.namespace import Namespace
 from core.models.osv import OsvAdvisory, OsvAffected
 from core.models.sbom_component import SbomComponent
@@ -35,7 +34,6 @@ __all__ = [
     "Image",
     "ImportMark",
     "IngestQueue",
-    "IngestToken",
     "KevEntry",
     "Namespace",
     "OsvAdvisory",

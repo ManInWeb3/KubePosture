@@ -15,10 +15,12 @@
       may_record: true
 
 Optional per entry: claims, cluster, may_record, jwks_url, jwks, max_lifetime_seconds, enabled.
-Rows from the file are `managed`; a managed row the file no longer lists is disabled.
-Rows made by hand (admin) are left alone.
+The file is the whole truth: a row it does not list is deleted. `jwks` holds the
+issuer's keys when they are not published (`kubectl get --raw /openid/v1/jwks`).
+Rows made by hand before 0.7.0 are not deleted silently: the sync fails and names
+them until they are listed (which adopts them) or `--prune` is given once.
 
-Usage: manage.py sync_trusted_identities [path]   (default: $TRUSTED_IDENTITIES_FILE)
+Usage: manage.py sync_trusted_identities [path] [--prune]   (default: $TRUSTED_IDENTITIES_FILE)
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ import yaml
 from django.core.management.base import CommandError
 from django.db import transaction
 
+from core.api.auth import CLUSTER_NAME_RE
 from core.management.base import KubePostureCommand
 from core.models import TrustedIdentity
 
@@ -62,8 +65,8 @@ def parse(doc) -> list[dict]:
             raise CommandError(f"[{n}].subject: must name a subject, not match every token of the issuer")
         if entry["scope"] == "gate" and entry.get("cluster"):
             raise CommandError(f"[{n}].cluster: ingest identities only")
-        if entry["scope"] == "ingest" and not entry.get("cluster", "").strip():
-            raise CommandError(f"[{n}].cluster: required for ingest, the one cluster it may write")
+        if entry["scope"] == "ingest" and not CLUSTER_NAME_RE.fullmatch(entry.get("cluster", "")):
+            raise CommandError(f"[{n}].cluster: required for ingest, the one cluster it may write (a name, no wildcard)")
         if entry["scope"] == "ingest" and entry.get("may_record"):
             raise CommandError(f"[{n}].may_record: gate identities only")
         if entry["name"] in names:
@@ -74,21 +77,27 @@ def parse(doc) -> list[dict]:
 
 
 class Command(KubePostureCommand):
-    help = "Make the managed TrustedIdentity rows match a YAML file."
+    help = "Make the TrustedIdentity rows match a YAML file."
 
     def add_arguments(self, parser):
         parser.add_argument("path", nargs="?", default=os.environ.get("TRUSTED_IDENTITIES_FILE", ""))
+        parser.add_argument("--prune", action="store_true",
+                            help="Also delete identities made by hand that the file does not list.")
 
-    def handle(self, *args, path="", **opts):
+    def handle(self, *args, path="", prune=False, **opts):
         if not path:
             raise CommandError("no file: give a path or set TRUSTED_IDENTITIES_FILE")
         with open(path, encoding="utf-8") as fh:
             entries = parse(yaml.safe_load(fh))
+        listed = [e["name"] for e in entries]
+        by_hand = sorted(TrustedIdentity.objects.filter(managed=False).exclude(name__in=listed)
+                         .values_list("name", flat=True))
+        if by_hand and not prune:
+            raise CommandError(
+                f"made by hand and not listed: {', '.join(by_hand)}. Add them to trustedIdentities to keep "
+                "them, or run `manage.py sync_trusted_identities --prune` once to delete them.")
         with transaction.atomic():
             for e in entries:
-                existing = TrustedIdentity.objects.filter(name=e["name"]).first()
-                if existing is not None and not existing.managed:
-                    raise CommandError(f"{e['name']}: exists and was made by hand; rename one of them")
                 fields = {
                     "scope": e["scope"], "issuer": e["issuer"].strip(), "audience": e["audience"].strip(),
                     "subject": e["subject"].strip(), "claims": e.get("claims") or {},
@@ -99,8 +108,7 @@ class Command(KubePostureCommand):
                 }
                 _, created = TrustedIdentity.objects.update_or_create(name=e["name"], defaults=fields)
                 self.stdout.write(f"{'created' if created else 'updated'}: {e['scope']}:{e['name']}")
-            gone = TrustedIdentity.objects.filter(managed=True, enabled=True).exclude(
-                name__in=[e["name"] for e in entries])
+            gone = TrustedIdentity.objects.exclude(name__in=listed)
             for row in gone:
-                self.stdout.write(f"disabled (no longer listed): {row.scope}:{row.name}")
-            gone.update(enabled=False)
+                self.stdout.write(f"deleted (not listed): {row.scope}:{row.name}")
+            gone.delete()

@@ -48,8 +48,20 @@ def test_every_importer_pod_template_gets_the_shared_env_and_tmp_volume():
         assert 'include "kubeposture-import.containerEnv"' in text, name
         assert 'include "kubeposture-import.tmpVolume"' in text, name
         assert 'include "kubeposture-import.volumeMounts"' in text, name
-    mounts = helpers.split('define "kubeposture-import.volumeMounts"')[1].split("{{- end }}\n{{- end }}")[0]
+    mounts = helpers.split('define "kubeposture-import.volumeMounts"')[1].split("{{- end }}")[0]
     assert "mountPath: /tmp" in mounts
+
+
+def test_the_importer_has_one_way_to_authenticate():
+    """The projected ServiceAccount token, always: no static token, no switch."""
+    helpers = (IMPORTER / "templates/_helpers.tpl").read_text()
+    values = _values(IMPORTER)
+    assert "token" not in values and "enabled" not in values["projectedToken"]
+    assert "KUBEPOSTURE_TOKEN_FILE" in helpers and "serviceAccountToken:" in helpers
+    assert "name: KUBEPOSTURE_TOKEN\n" not in helpers and "secretKeyRef" not in helpers
+    assert "projectedToken.enabled" not in helpers
+    mounts = helpers.split('define "kubeposture-import.volumeMounts"')[1].split("{{- end }}")[0]
+    assert "mountPath: /var/run/secrets/kubeposture" in mounts
 
 
 def test_central_chart_carries_the_bundle_settings():

@@ -146,3 +146,36 @@ def test_trusted_identities_reach_the_setup_job_and_rerun_it():
     # A changed list is a changed Job, so the sync runs again.
     job = lambda o: next(k[1] for k in o if k[0] == "Job" and "-setup-" in k[1])  # noqa: E731
     assert job(objs) != job(_render()) and job(objs) != job(_render(identity.replace("pull_request", "ref:refs/heads/main")))
+
+
+def test_access_reaches_every_pod_and_the_setup_job_and_reruns_it():
+    objs = _render("access.defaultRole=none", "access.roles.admin[0]=a@example.com")
+    data = yaml.safe_load(objs[("ConfigMap", "ci-kubeposture-access")]["data"]["access.yaml"])
+    assert data == {"defaultRole": "none", "roles": {"admin": ["a@example.com"]}}
+    pods = [d["spec"]["template"]["spec"] if d["kind"] != "CronJob" else d["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            for (kind, _), d in objs.items() if kind in ("Deployment", "Job", "CronJob")]
+    assert len(pods) > 3
+    for spec in pods:
+        assert any(v.get("configMap", {}).get("name") == "ci-kubeposture-access" for v in spec["volumes"])
+        for c in spec["containers"] + spec.get("initContainers", []):
+            assert {"name": "ACCESS_CONFIG_FILE", "value": "/etc/kubeposture/access/access.yaml"} in c["env"], c["name"]
+            assert any(m["mountPath"] == "/etc/kubeposture/access" and m["readOnly"] for m in c["volumeMounts"]), c["name"]
+    job = lambda o: next(k[1] for k in o if k[0] == "Job" and "-setup-" in k[1])  # noqa: E731
+    assert "manage.py sync_access" in objs[("Job", job(objs))]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+    # A changed role is a changed Job, so it applies to the users that exist without waiting for their next login.
+    assert job(objs) != job(_render()) != job(_render("access.defaultRole=none", "access.roles.admin[0]=b@example.com"))
+
+
+def test_no_access_value_means_no_access_file():
+    objs = _render()
+    assert ("ConfigMap", "ci-kubeposture-access") not in objs
+    for (kind, _), d in objs.items():
+        if kind == "Deployment":
+            env = [e["name"] for c in d["spec"]["template"]["spec"]["containers"] for e in c["env"]]
+            assert "ACCESS_CONFIG_FILE" not in env and "INGEST_TOKENS_ENABLED" not in env
+
+
+@pytest.mark.parametrize("bad", ["access.defaultRole=owner", "access.roles.owner[0]=a@example.com", "access.role.admin[0]=a@example.com"])
+def test_the_schema_refuses_an_unknown_role_or_key(bad):
+    with pytest.raises(subprocess.CalledProcessError):
+        _render(bad)

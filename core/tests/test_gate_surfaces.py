@@ -126,25 +126,60 @@ IDS = """
 
 
 @pytest.mark.django_db
-def test_sync_trusted_identities(tmp_path):
+def test_sync_trusted_identities_owns_every_row(tmp_path):
     f = tmp_path / "ids.yaml"
     f.write_text(IDS)
     call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
-    assert set(TrustedIdentity.objects.filter(managed=True, enabled=True).values_list("name", flat=True)) == {
-        "prod-importer", "mirror"}
-    f.write_text(IDS.split("- name: mirror")[0])
-    call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
-    assert not TrustedIdentity.objects.get(name="mirror").enabled
+    assert set(TrustedIdentity.objects.values_list("name", flat=True)) == {"prod-importer", "mirror"}
+    assert not TrustedIdentity.objects.filter(managed=False).exists()
 
-    TrustedIdentity.objects.create(name="hand", scope="gate", issuer="https://x", audience="a", subject="s")
-    f.write_text(IDS.replace("name: mirror", "name: hand"))
-    with pytest.raises(CommandError, match="by hand"):
+    f.write_text(IDS.split("- name: mirror")[0])
+    out = io.StringIO()
+    call_command("sync_trusted_identities", str(f), stdout=out)
+    assert set(TrustedIdentity.objects.values_list("name", flat=True)) == {"prod-importer"}
+    assert "deleted (not listed): gate:mirror" in out.getvalue()
+
+
+@pytest.mark.django_db
+def test_sync_trusted_identities_names_rows_made_by_hand_before_deleting_them(tmp_path):
+    """Rows made in /admin/ before 0.7.0: the upgrade must not drop an importer's access silently."""
+    f = tmp_path / "ids.yaml"
+    f.write_text(IDS)
+    TrustedIdentity.objects.create(name="by-hand", scope="gate", issuer="https://x", audience="a", subject="s")
+    TrustedIdentity.objects.create(name="old-importer", scope="ingest", issuer="https://x", audience="a",
+                                   subject="s", cluster="c1")
+    with pytest.raises(CommandError, match="by-hand, old-importer"):
         call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
-    for bad in (IDS.replace("  cluster: prod-1\n", ""), IDS.replace("subject: repo:org/infra:environment:registry-mirror",
-                                                                    'subject: "*"')):
-        f.write_text(bad)
-        with pytest.raises(CommandError):
-            call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
+    assert TrustedIdentity.objects.count() == 2, "refused before writing anything"
+
+    adopted = IDS + "- {name: old-importer, scope: ingest, issuer: https://y, audience: a, subject: s, cluster: c1}\n"
+    f.write_text(adopted)
+    with pytest.raises(CommandError, match="made by hand and not listed: by-hand\\."):
+        call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
+
+    out = io.StringIO()
+    call_command("sync_trusted_identities", str(f), "--prune", stdout=out)
+    assert set(TrustedIdentity.objects.values_list("name", flat=True)) == {"prod-importer", "mirror", "old-importer"}
+    assert TrustedIdentity.objects.get(name="old-importer").managed, "listed: adopted"
+    assert "deleted (not listed): gate:by-hand" in out.getvalue()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad", [
+    IDS.replace("  cluster: prod-1\n", ""),
+    IDS.replace("cluster: prod-1", 'cluster: "*"'),
+    IDS.replace("cluster: prod-1", 'cluster: "prod-*"'),
+    IDS.replace("subject: repo:org/infra:environment:registry-mirror", 'subject: "*"'),
+    IDS.replace("  may_record: true", "  may_record: true\n  managed: true"),
+], ids=["ingest without a cluster", "any cluster", "cluster glob", "any subject", "unknown key"])
+def test_sync_trusted_identities_refuses(tmp_path, bad):
+    f = tmp_path / "ids.yaml"
+    f.write_text(IDS)
+    call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
+    f.write_text(bad)
+    with pytest.raises(CommandError):
+        call_command("sync_trusted_identities", str(f), stdout=io.StringIO())
+    assert TrustedIdentity.objects.count() == 2, "a refused file changes nothing"
 
 
 # ── load_exceptions ──────────────────────────────────────────────

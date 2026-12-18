@@ -5,66 +5,82 @@
 {% block settings_content %}
 {% load help_tags %}
 {% help "Users & Roles" %}
-  <p>Manage who can log in and what they can do. Click <strong>+ New User</strong> to add
-  someone, or click a row to edit roles, reset password, or deactivate.</p>
-  <p><strong>Roles (cumulative):</strong></p>
+  <p>Who can log in and with which role. A user has one role:</p>
   <ul>
-    <li><strong>viewer</strong> — read all findings, compliance data, and components. Download reports.</li>
-    <li><strong>SecEngineer</strong> — everything viewer can do, plus acknowledge findings, run bulk actions, and accept risks.</li>
-    <li><strong>admin</strong> — everything SecEngineer can do, plus user management, cluster config, and report generation.</li>
+    <li><strong>viewer</strong>: read findings, compliance data and components; download reports.</li>
+    <li><strong>SecEngineer</strong>: viewer, plus acknowledge findings and run bulk actions.</li>
+    <li><strong>admin</strong>: SecEngineer, plus cluster settings and this page.</li>
   </ul>
-  <p class="mb-0">Scanner ingest is authenticated separately via <a href="{% url 'token-list' %}">Ingest Tokens</a> —
-  no Django user account needed.</p>
+  <p><strong>To change a role:</strong> edit the chart value <code>access</code>
+  (<code>roles.&lt;role&gt;</code> lists emails, <code>defaultRole</code> covers everyone
+  else, <code>none</code> refuses them) and deploy. It applies at once to known users
+  and at login to new ones.</p>
+  <p class="mb-0">Superusers are break-glass accounts made at install time; the
+  configuration never changes them.</p>
 {% endhelp %}
+
+{% if config_error %}
+<div class="alert alert-danger" role="alert">The access configuration does not load: {{ config_error }}</div>
+{% elif managed %}
+<div class="alert alert-info" role="alert">
+  Roles come from the access configuration. A user it does not list gets
+  <strong>{{ default_role }}</strong>{% if default_role == "none" %} (no access){% endif %}.
+</div>
+{% else %}
+<div class="alert alert-warning" role="alert">
+  No access configuration is set (chart value <code>access</code>): roles are whatever was
+  set by hand, and a new single sign-on user becomes a viewer.
+</div>
+{% endif %}
 
 <div class="card mb-3">
   <div class="card-body py-2">
     <form method="get" class="d-flex gap-2 align-items-center">
       <input type="text" name="search" class="form-control form-control-sm" style="max-width:300px"
-             placeholder="Search username, email, name..." value="{{ request.GET.search }}">
-      <select name="role" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+             placeholder="Search username, email, name..." value="{{ request.GET.search }}" aria-label="Search users">
+      <select name="role" class="form-select form-select-sm" style="width:auto" aria-label="Role">
         <option value="">All roles</option>
-        {% for g in groups %}
-        <option value="{{ g.name }}" {% if request.GET.role == g.name %}selected{% endif %}>{{ g.name }}</option>
+        {% for r in roles %}
+        <option value="{{ r }}" {% if request.GET.role == r %}selected{% endif %}>{{ r }}</option>
         {% endfor %}
       </select>
       <button type="submit" class="btn btn-sm btn-outline-secondary">Filter</button>
       {% if request.GET.search or request.GET.role %}
       <a href="{% url 'user-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
       {% endif %}
-      <a href="{% url 'user-create' %}" class="btn btn-sm btn-primary ms-auto">+ New user</a>
     </form>
   </div>
 </div>
 
 <div class="card">
   <div class="table-responsive">
-    <table class="table table-vcenter card-table table-hover">
+    <table class="table table-vcenter card-table">
       <thead>
         <tr>
           <th>Username</th>
           <th>Name</th>
           <th>Email</th>
-          <th>Roles</th>
+          <th>Role</th>
+          <th>Role from</th>
           <th>Status</th>
           <th>Last login</th>
-          <th>Actions</th>
         </tr>
       </thead>
       <tbody>
         {% for u in users %}
         <tr>
-          <td><a href="{% url 'user-edit' u.pk %}">{{ u.username }}</a></td>
+          <td>{{ u.username }}</td>
           <td>{{ u.get_full_name|default:"—" }}</td>
           <td class="text-muted">{{ u.email|default:"—" }}</td>
           <td>
-            {% for g in u.groups.all %}
-              <span class="badge bg-blue-lt text-blue">{{ g.name }}</span>
+            {% for r in u.roles %}
+              <span class="badge bg-blue-lt text-blue">{{ r }}</span>
             {% empty %}
-              <span class="text-muted">none</span>
+              {% if not u.is_superuser %}<span class="text-muted">none</span>{% endif %}
             {% endfor %}
             {% if u.is_superuser %}<span class="badge bg-danger-lt text-danger">superuser</span>{% endif %}
           </td>
+          <td class="text-muted" title="{{ u.role_source_title }}">{{ u.role_source }}</td>
           <td>
             {% if u.is_active %}
               <span class="badge bg-success-lt text-success">Active</span>
@@ -73,21 +89,6 @@
             {% endif %}
           </td>
           <td class="text-muted">{{ u.last_login|date:"Y-m-d H:i"|default:"Never" }}</td>
-          <td>
-            <div class="d-flex gap-1">
-              <a href="{% url 'user-edit' u.pk %}" class="btn btn-sm btn-outline-primary">Edit</a>
-              {% if u != request.user %}
-              <form method="post" action="{% url 'user-toggle-active' u.pk %}" class="d-inline">
-                {% csrf_token %}
-                {% if u.is_active %}
-                <button type="submit" class="btn btn-sm btn-outline-warning" data-confirm="Deactivate {{ u.username }}?">Deactivate</button>
-                {% else %}
-                <button type="submit" class="btn btn-sm btn-outline-success">Activate</button>
-                {% endif %}
-              </form>
-              {% endif %}
-            </div>
-          </td>
         </tr>
         {% empty %}
         <tr><td colspan="7" class="text-center text-muted py-4">No users found.</td></tr>
