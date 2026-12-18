@@ -111,6 +111,10 @@ Common environment variables shared across web, worker, cronjobs.
 - name: GATES_CONFIG_FILE
   value: /etc/kubeposture/gates/gates.yaml
 {{- end }}
+{{- if .Values.access }}
+- name: ACCESS_CONFIG_FILE
+  value: /etc/kubeposture/access/access.yaml
+{{- end }}
 {{- range $key, $value := .Values.app.env }}
 - name: {{ $key }}
   value: {{ $value | quote }}
@@ -155,6 +159,11 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
   mountPath: /etc/kubeposture/gates
   readOnly: true
 {{- end }}
+{{- if .Values.access }}
+- name: access
+  mountPath: /etc/kubeposture/access
+  readOnly: true
+{{- end }}
 {{- end }}
 
 {{- define "kubeposture.volumes" -}}
@@ -174,6 +183,12 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
 - name: gates
   configMap:
     name: {{ include "kubeposture.fullname" . }}-gates
+{{- end }}
+{{- if .Values.access }}
+# A directory mount, as gates: a changed role applies at the next login without a restart.
+- name: access
+  configMap:
+    name: {{ include "kubeposture.fullname" . }}-access
 {{- end }}
 {{- end }}
 

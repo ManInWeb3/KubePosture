@@ -228,18 +228,13 @@
     },
     "projectedToken": {
       "additionalProperties": false,
-      "description": "Authenticate with a projected ServiceAccount token instead of `token`: KubePosture\nverifies it against the cluster's OIDC issuer (a TrustedIdentity of scope ingest bound to\nthis cluster). When enabled, `token` is not used. docs/components.md.",
+      "description": "The importer authenticates with a projected ServiceAccount token: KubePosture\nverifies it against this cluster's OIDC issuer (a `trustedIdentities` entry of scope\ningest bound to this cluster, in the central chart). No secret to store or rotate.\ndocs/components.md#workload-identity.",
       "properties": {
         "audience": {
           "default": "kubeposture",
           "description": "Audience KubePosture expects; never the API server's own audience.",
           "title": "audience",
           "type": "string"
-        },
-        "enabled": {
-          "default": false,
-          "title": "enabled",
-          "type": "boolean"
         },
         "expirationSeconds": {
           "default": 600,
@@ -250,7 +245,6 @@
         }
       },
       "required": [
-        "enabled",
         "audience"
       ],
       "title": "projectedToken",
@@ -315,44 +309,6 @@
       "title": "tmp",
       "type": "object"
     },
-    "token": {
-      "additionalProperties": false,
-      "description": "KubePosture API token — provide either a plaintext value or a secret reference.\nIf secretRef.name is set it takes precedence over value.",
-      "properties": {
-        "secretRef": {
-          "additionalProperties": false,
-          "properties": {
-            "key": {
-              "required": [],
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": {
-              "required": [],
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [],
-          "title": "secretRef",
-          "type": "object"
-        },
-        "value": {
-          "default": "SomeStrongSecret",
-          "title": "value",
-          "type": "string"
-        }
-      },
-      "required": [
-        "value"
-      ],
-      "title": "token",
-      "type": "object"
-    },
     "tolerations": {
       "description": "Tolerations for the import pods (passed through verbatim).",
       "items": {
@@ -401,7 +357,6 @@
   "required": [
     "clusterName",
     "kubepostureUrl",
-    "token",
     "projectedToken",
     "import",
     "initialRun",

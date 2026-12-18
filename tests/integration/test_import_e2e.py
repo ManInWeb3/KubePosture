@@ -25,14 +25,12 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from core.api.auth import generate_token
 from core.constants import ImportDiscardReason, ImportMarkState
 from core.models import (
     Finding,
     Image,
     ImportMark,
     IngestQueue,
-    IngestToken,
     SbomComponent,
     ScanInconsistency,
     Workload,
@@ -56,10 +54,8 @@ pytestmark = pytest.mark.e2e
 
 
 @pytest.fixture
-def token(db) -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="e2e-test", token_hash=hashed)
-    return plain
+def token(db, ingest_token) -> str:
+    return ingest_token
 
 
 def _auth(token: str) -> dict:

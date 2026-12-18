@@ -1,0 +1,74 @@
+{% extends "settings/index.html" %}
+{% load help_tags %}
+
+{% block title %}Service accounts — KubePosture{% endblock %}
+
+{% block settings_content %}
+{% help "Service accounts" %}
+  <p>The importers and CI pipelines KubePosture accepts. Each proves who it is with a
+  short-lived OIDC token its own platform signs: a cluster's service account token
+  for the <strong>ingest</strong> API, a CI job's token for the <strong>gate</strong>
+  API. There are no stored secrets and nothing to rotate.</p>
+  <p><strong>What is checked:</strong> the token's issuer, audience, subject and the
+  listed claims must match, and its signature must verify with the issuer's keys.
+  An ingest account writes only the cluster it is bound to.</p>
+  <p class="mb-0"><strong>To add, change or remove one:</strong> edit the chart value
+  <code>trustedIdentities</code> and deploy. The list is the whole truth: an account
+  removed there is removed here.</p>
+{% endhelp %}
+
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <form method="get" class="d-flex gap-2 align-items-center">
+      <select name="api" class="form-select form-select-sm" style="width:auto" aria-label="API">
+        <option value="">Both APIs</option>
+        <option value="ingest" {% if scope == "ingest" %}selected{% endif %}>Ingest</option>
+        <option value="gate" {% if scope == "gate" %}selected{% endif %}>Gate</option>
+      </select>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Filter</button>
+      {% if scope %}<a href="{% url 'identity-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>{% endif %}
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table table-hover">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>API</th>
+          <th>Who</th>
+          <th>May</th>
+          <th>Signed by</th>
+          <th>Status</th>
+          <th>Last used</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for i in identities %}
+        <tr>
+          <td><a href="{% url 'identity-detail' i.pk %}">{{ i.name }}</a></td>
+          <td>{{ i.api }}</td>
+          <td class="small" title="{{ i.subject }}">{% for line in i.who %}<div>{{ line }}</div>{% endfor %}</td>
+          <td>{% include "settings/_identity_may.html" %}</td>
+          <td>{{ i.provider }}</td>
+          <td>
+            {% if i.enabled %}
+              <span class="badge bg-success-lt text-success">Enabled</span>
+            {% else %}
+              <span class="badge bg-secondary-lt text-secondary">Disabled</span>
+            {% endif %}
+          </td>
+          <td class="text-muted">{{ i.last_used_at|date:"Y-m-d H:i"|default:"Never" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">
+          No service accounts{% if scope %} for this API{% endif %}. Declare them in the chart value <code>trustedIdentities</code>.
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

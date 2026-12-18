@@ -81,9 +81,9 @@ capabilities:
 {{- end }}
 
 {{/*
-Environment shared by every importer container. The token is read from
-KUBEPOSTURE_TOKEN (not passed as a positional arg) so it doesn't show up
-in `ps` output inside the container or `kubectl describe pod`.
+Environment shared by every importer container. The token is the projected
+ServiceAccount token, read from KUBEPOSTURE_TOKEN_FILE for every request
+(the kubelet rotates the file).
 
 Takes a dict: (dict "root" $ "cronjobName" "<name or empty>")
 */}}
@@ -93,20 +93,8 @@ Takes a dict: (dict "root" $ "cronjobName" "<name or empty>")
   value: {{ $root.Values.kubepostureUrl | quote }}
 - name: KUBEPOSTURE_HTTP_TIMEOUT
   value: {{ $root.Values.httpTimeoutSeconds | quote }}
-{{- if $root.Values.projectedToken.enabled }}
 - name: KUBEPOSTURE_TOKEN_FILE
   value: /var/run/secrets/kubeposture/token
-{{- else }}
-- name: KUBEPOSTURE_TOKEN
-{{- if $root.Values.token.secretRef.name }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $root.Values.token.secretRef.name }}
-      key: {{ $root.Values.token.secretRef.key }}
-{{- else }}
-  value: {{ $root.Values.token.value | quote }}
-{{- end }}
-{{- end }}
 - name: KUBEPOSTURE_RELEVANCE_FILTER
   value: {{ $root.Values.relevanceFilter | quote }}
 - name: KUBEPOSTURE_COVERAGE_MIN_RATIO
@@ -138,7 +126,6 @@ Scratch volume for bundle building (readOnlyRootFilesystem is on).
 - name: tmp
   emptyDir:
     sizeLimit: {{ .Values.tmp.sizeLimit }}
-{{- if .Values.projectedToken.enabled }}
 - name: kubeposture-token
   projected:
     sources:
@@ -147,17 +134,14 @@ Scratch volume for bundle building (readOnlyRootFilesystem is on).
           audience: {{ .Values.projectedToken.audience | quote }}
           expirationSeconds: {{ .Values.projectedToken.expirationSeconds }}
 {{- end }}
-{{- end }}
 
 {{/*
-Mounts: the scratch volume, and the projected token when enabled.
+Mounts: the scratch volume and the projected token.
 */}}
 {{- define "kubeposture-import.volumeMounts" -}}
 - name: tmp
   mountPath: /tmp
-{{- if .Values.projectedToken.enabled }}
 - name: kubeposture-token
   mountPath: /var/run/secrets/kubeposture
   readOnly: true
-{{- end }}
 {{- end }}

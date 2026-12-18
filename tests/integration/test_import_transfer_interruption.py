@@ -26,9 +26,8 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from core.api.auth import generate_token
 from core.constants import ImportDiscardReason, ImportMarkState
-from core.models import Cluster, Finding, ImportMark, IngestQueue, IngestToken, Workload
+from core.models import Cluster, Finding, ImportMark, IngestQueue, Workload
 from core.services.bundle_ingest import build_ndjson
 from core.services.reaper import STUCK_OPEN_TIMEOUT_SECONDS
 from core.services.worker import drain_until_empty
@@ -43,10 +42,8 @@ NDJSON = "application/x-ndjson"
 
 
 @pytest.fixture
-def token() -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="e2e-interrupt", token_hash=hashed)
-    return plain
+def token(ingest_token) -> str:
+    return ingest_token
 
 
 @pytest.fixture

@@ -56,26 +56,11 @@ clusterName: ""
 # -- KubePosture API base URL
 kubepostureUrl: "https://kubeposture.central.someorg.xyz"
 
-# -- KubePosture API token — provide either a plaintext value or a secret reference.
-# If secretRef.name is set it takes precedence over value.
-token:
-  value: "SomeStrongSecret"               # plaintext value (default)
-  # @schema
-  # type: object
-  # additionalProperties: false
-  # properties:
-  #   name: {type: [string, "null"]}
-  #   key: {type: [string, "null"]}
-  # @schema
-  secretRef:
-    name: null                            # if set, takes precedence over value
-    key: null
-
-# -- Authenticate with a projected ServiceAccount token instead of `token`: KubePosture
-# verifies it against the cluster's OIDC issuer (a TrustedIdentity of scope ingest bound to
-# this cluster). When enabled, `token` is not used. docs/components.md.
+# -- The importer authenticates with a projected ServiceAccount token: KubePosture
+# verifies it against this cluster's OIDC issuer (a `trustedIdentities` entry of scope
+# ingest bound to this cluster, in the central chart). No secret to store or rotate.
+# docs/components.md#workload-identity.
 projectedToken:
-  enabled: false
   # -- Audience KubePosture expects; never the API server's own audience.
   audience: kubeposture
   # @schema

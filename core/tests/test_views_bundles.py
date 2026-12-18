@@ -10,9 +10,8 @@ import json
 import pytest
 from django.test import override_settings
 
-from core.api.auth import generate_token
 from core.constants import ImportMarkState, IngestQueueStatus
-from core.models import Cluster, ImportMark, IngestQueue, IngestToken
+from core.models import Cluster, ImportMark, IngestQueue
 from core.services.bundle_ingest import build_ndjson
 
 NDJSON = "application/x-ndjson"
@@ -23,10 +22,8 @@ ENVELOPE = {"cluster_meta": {"name": "c-http"}, "items": []}
 
 
 @pytest.fixture
-def token(db) -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="views-bundles", token_hash=hashed)
-    return plain
+def token(db, ingest_token) -> str:
+    return ingest_token
 
 
 def _auth(token: str) -> dict:

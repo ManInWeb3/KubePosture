@@ -15,16 +15,13 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from core.api.auth import generate_token
 from core.constants import ImportMarkState
-from core.models import Cluster, ImportMark, IngestToken
+from core.models import Cluster, ImportMark
 
 
 @pytest.fixture
-def token(db) -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="test", token_hash=hashed)
-    return plain
+def token(db, ingest_token) -> str:
+    return ingest_token
 
 
 @pytest.fixture

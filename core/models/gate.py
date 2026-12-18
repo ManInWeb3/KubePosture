@@ -1,7 +1,7 @@
 """The release gate: who may call it, and what it was asked about.
 
-`TrustedIdentity`: an OIDC workload identity KubePosture accepts instead of a
-static token, declared from configuration (`manage.py sync_trusted_identities`):
+`TrustedIdentity`: an OIDC workload identity KubePosture accepts, declared from
+configuration only (`manage.py sync_trusted_identities` owns every row):
 a Kubernetes service account of one cluster for the ingest API, or a CI job
 (GitHub Actions) for the gate API.
 
@@ -51,6 +51,9 @@ class TrustedIdentity(models.Model):
         default=3600, help_text="Tokens whose exp - iat is longer are refused.",
     )
     enabled = models.BooleanField(default=True)
+    # True on rows sync_trusted_identities wrote (and the local dev identity); False only on
+    # rows made by hand before 0.7.0, which the sync refuses to delete unless --prune. Kept for
+    # one release so pods of the previous one keep working during an upgrade; drop it after.
     managed = models.BooleanField(
         default=False, help_text="Declared by configuration; sync_trusted_identities owns it.",
     )

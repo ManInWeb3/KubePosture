@@ -13,7 +13,6 @@ from core.models import (
     Image,
     ImportMark,
     IngestQueue,
-    IngestToken,
     KevEntry,
     Namespace,
     OsvAdvisory,
@@ -87,15 +86,6 @@ class FindingAdmin(admin.ModelAdmin):
     )
     list_select_related = ("cluster", "workload", "workload__namespace", "image")
     ordering = ("-last_seen",)
-
-
-@admin.register(IngestToken)
-class IngestTokenAdmin(admin.ModelAdmin):
-    list_display = ("name", "description", "created_at", "last_used_at", "revoked_at")
-    list_filter = ("revoked_at",)
-    search_fields = ("name", "description")
-    readonly_fields = ("token_hash", "created_at", "last_used_at")
-    ordering = ("-created_at",)
 
 
 @admin.register(Namespace)
@@ -298,14 +288,20 @@ for _model in (EpssScore, Image, KevEntry):
 
 @admin.register(TrustedIdentity)
 class TrustedIdentityAdmin(admin.ModelAdmin):
-    """Rows marked `managed` come from deployment values (sync_trusted_identities) and
-    are overwritten on the next sync; edit those in the values, not here."""
+    """Read-only: every row comes from deployment values (sync_trusted_identities)."""
 
-    list_display = ("name", "scope", "cluster", "issuer", "subject", "may_record", "enabled", "managed",
-                    "last_used_at")
-    list_filter = ("scope", "enabled", "managed", "may_record")
+    list_display = ("name", "scope", "cluster", "issuer", "subject", "may_record", "enabled", "last_used_at")
+    list_filter = ("scope", "enabled", "may_record")
     search_fields = ("name", "issuer", "subject", "cluster")
-    readonly_fields = ("last_used_at", "managed")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class _GateRecordAdmin(admin.ModelAdmin):

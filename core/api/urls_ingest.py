@@ -1,4 +1,4 @@
-"""Ingest routes (bearer: a cluster's workload identity or an ingest token).
+"""Ingest routes (bearer: a cluster's workload identity).
 The literal `imports/pending/…` routes must precede the `imports/<import_id>/…` ones."""
 from django.urls import path
 

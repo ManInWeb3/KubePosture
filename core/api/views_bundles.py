@@ -1,5 +1,5 @@
 """Bundle import endpoints — see core.services.bundle_ingest for the
-protocol. All three require IngestBearerAuthentication; the cluster
+protocol. All three require an ingest workload identity; the cluster
 comes from the manifest / body and is auto-registered.
 
   POST /api/v1/imports/<import_id>/bundles/<kind>/

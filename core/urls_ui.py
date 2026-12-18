@@ -10,7 +10,9 @@ aggregating with optional `?cluster=<name>` narrowing.
 from __future__ import annotations
 
 from django.urls import path
+from django.views.generic import RedirectView
 
+from core.views_access import IdentityDetailView, IdentityListView, UserListView
 from core.views_gates import CandidateDetailView, CandidateListView, DecisionApproveView, GatesView
 from core.views_ui import (
     ClusterDeleteView,
@@ -28,14 +30,6 @@ from core.views_ui import (
     PreviewFindingDetailPanelView,
     ProfileView,
     RootRedirectView,
-    TokenCreateView,
-    TokenDeleteView,
-    TokenListView,
-    TokenRegenerateView,
-    UserCreateView,
-    UserEditView,
-    UserListView,
-    UserToggleActiveView,
     WorkloadDetailView,
     WorkloadsListView,
 )
@@ -101,25 +95,9 @@ urlpatterns = [
     ),
     path("profile/", ProfileView.as_view(), name="profile"),
 
-    # Access (admin-only) — users + ingest tokens.
+    # Access (admin-only, read-only): users and service accounts, both from configuration.
     path("access/users/", UserListView.as_view(), name="user-list"),
-    path("access/users/new/", UserCreateView.as_view(), name="user-create"),
-    path("access/users/<int:pk>/edit/", UserEditView.as_view(), name="user-edit"),
-    path(
-        "access/users/<int:pk>/toggle-active/",
-        UserToggleActiveView.as_view(),
-        name="user-toggle-active",
-    ),
-    path("access/tokens/", TokenListView.as_view(), name="token-list"),
-    path("access/tokens/create/", TokenCreateView.as_view(), name="token-create"),
-    path(
-        "access/tokens/<int:pk>/regenerate/",
-        TokenRegenerateView.as_view(),
-        name="token-regenerate",
-    ),
-    path(
-        "access/tokens/<int:pk>/delete/",
-        TokenDeleteView.as_view(),
-        name="token-delete",
-    ),
+    path("access/service-accounts/", IdentityListView.as_view(), name="identity-list"),
+    path("access/service-accounts/<int:pk>/", IdentityDetailView.as_view(), name="identity-detail"),
+    path("access/tokens/", RedirectView.as_view(pattern_name="identity-list", permanent=False)),
 ]

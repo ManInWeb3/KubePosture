@@ -1,10 +1,9 @@
 """Wipe runtime tables (workloads, findings, queue, marks, …) but
-preserve enrichment data, clusters, tokens, and Django auth.
+preserve enrichment data, clusters, identities, and Django auth.
 
 Use this between dev-import attempts when you want a clean slate
 WITHOUT re-fetching EPSS / KEV (which are slow) and WITHOUT
-re-creating the Cluster + IngestToken (which would invalidate the
-token your importer script is using).
+re-creating the Cluster rows.
 
 Usage:
     python manage.py reset_runtime_data --yes
@@ -22,7 +21,7 @@ What gets TRUNCATEd:
 
 What is PRESERVED:
   Cluster (incl. manual flags)
-  IngestToken
+  TrustedIdentity
   EpssScore, KevEntry, SupplyChainIoc
   auth_user, django_session, …
 """
@@ -64,7 +63,7 @@ _RUNTIME_TABLES = [
 
 
 class Command(KubePostureCommand):
-    help = "Wipe runtime data; preserve EPSS/KEV, Cluster, IngestToken."
+    help = "Wipe runtime data; preserve EPSS/KEV, Cluster, TrustedIdentity."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -78,7 +77,7 @@ class Command(KubePostureCommand):
             confirm = input(
                 "TRUNCATE Finding / Workload / Image / IngestQueue / "
                 "ImportMark / … (preserves EPSS/KEV, Cluster, "
-                "IngestToken). Continue? [y/N] "
+                "TrustedIdentity). Continue? [y/N] "
             ).strip().lower()
             if confirm not in ("y", "yes"):
                 self.stdout.write("Aborted.")
@@ -101,5 +100,5 @@ class Command(KubePostureCommand):
         self.stdout.write("")
         self.stdout.write(
             f"Preserved: Cluster ({Cluster.objects.count()}), "
-            "IngestToken, EpssScore, KevEntry, auth_*."
+            "TrustedIdentity, EpssScore, KevEntry, auth_*."
         )

@@ -3,8 +3,9 @@
 KubePosture's UI can be gated by a reverse-proxy that authenticates users
 upstream and forwards a signed JWT in a request header. The Django
 middleware verifies the JWT against the proxy's JWKS endpoint and
-auto-creates the matching `User` in the `viewer` group on first login —
-no manual user provisioning, no shared password.
+auto-creates the matching `User` with the role the `access` configuration
+names ([components.md](components.md#access)); no manual user provisioning,
+no shared password.
 
 Same pattern as Grafana's `GF_AUTH_JWT` integration. Compatible with
 Pomerium, oauth2-proxy (JWT mode), Cloudflare Access, Authelia (jwt
@@ -19,7 +20,8 @@ mode), and Traefik forward-auth with an OIDC plugin.
 3. `ProxyJWTAuthMiddleware` reads the header, fetches the proxy's JWKS
    (cached), verifies signature + `aud` + `exp`.
 4. On first verification for an email, a Django `User` is created with
-   an unusable password and added to the `viewer` group.
+   an unusable password and the role `access` names (`viewer` when
+   `access` is not set); every later login re-applies it.
 5. `login()` mints a session — subsequent requests skip the JWT path.
 
 Bypass paths (always unauth or bearer-token auth):
@@ -81,14 +83,10 @@ app:
 
 ## Day-2 ops
 
-**Promote a user.** New users land in `viewer`. To grant
-`SecEngineer` or `admin`: `/admin/` → Users → pick the user → add to
-the group. Promotions stick across logins (the middleware never
-downgrades existing group memberships).
-
-**Revoke a user.** Set `is_active=False` in `/admin/`. The proxy will
-still let them through, but Django will reject the request. (Removing
-their access at the IdP/proxy layer is cleaner — handle there too.)
+**Promote or revoke a user.** Change chart value `access` and deploy:
+list the email under `roles.<role>`, or remove it (it then gets
+`defaultRole`; `none` refuses it). Revoking at the IdP/proxy layer as
+well is cleaner.
 
 **Sign out.** Django's `/accounts/logout/` clears the local session but
 the proxy will silently sign the user back in on the next request.

@@ -284,3 +284,48 @@ def test_valid_jwt_for_deactivated_user_is_refused(
         assert response.status_code == 302
         assert "/accounts/login/" in response["Location"]
     assert "_auth_user_id" not in client.session
+
+
+# ── Roles from the access configuration (core.access) ────────────
+
+
+@pytest.fixture
+def access_file(tmp_path, settings):
+    from core import access
+
+    def write(text: str):
+        f = tmp_path / "access.yaml"
+        f.write_text(text)
+        settings.ACCESS_CONFIG_FILE = str(f)
+        access.reset()
+    yield write
+    access.reset()
+
+
+def test_login_gives_the_role_the_configuration_names(client, db, groups, fake_jwks, keypair, jwt_settings, access_file):
+    priv, _ = keypair
+    access_file("roles: {admin: [boss@example.test]}\n")
+    assert client.get("/access/users/", HTTP_X_POMERIUM_JWT_ASSERTION=_make_jwt(priv, email="boss@example.test")).status_code == 200
+    assert list(User.objects.get(email="boss@example.test").groups.values_list("name", flat=True)) == ["admin"]
+
+
+def test_a_user_the_configuration_gives_no_role_is_not_logged_in(client, db, groups, fake_jwks, keypair, jwt_settings, access_file):
+    priv, _ = keypair
+    access_file("defaultRole: none\nroles: {admin: [boss@example.test]}\n")
+    response = client.get("/workloads/", HTTP_X_POMERIUM_JWT_ASSERTION=_make_jwt(priv, email="stranger@example.test"))
+    assert response.status_code == 302 and "/accounts/login/" in response["Location"]
+    assert "_auth_user_id" not in client.session and not User.objects.filter(email="stranger@example.test").exists()
+
+
+def test_removing_a_user_from_the_configuration_locks_them_out_at_the_next_login(
+    client, db, groups, fake_jwks, keypair, jwt_settings, access_file,
+):
+    priv, _ = keypair
+    token = _make_jwt(priv, email="temp@example.test")
+    access_file("defaultRole: none\nroles: {viewer: [temp@example.test]}\n")
+    assert client.get("/workloads/", HTTP_X_POMERIUM_JWT_ASSERTION=token).status_code == 200
+    client.logout()
+    access_file("defaultRole: none\n")
+    response = client.get("/workloads/", HTTP_X_POMERIUM_JWT_ASSERTION=token)
+    assert response.status_code == 302 and "_auth_user_id" not in client.session
+    assert not User.objects.get(email="temp@example.test").is_active

@@ -12,7 +12,7 @@ in one transaction.
 
 Intentionally NOT deleted — global / shared / append-only data that
 isn't owned by any single cluster:
-  Image, IngestToken, EpssScore, KevEntry, SbomComponent, SupplyChainIoc.
+  Image, TrustedIdentity, EpssScore, KevEntry, SbomComponent, SupplyChainIoc.
 An `Image` (and its SbomComponents) may be observed in other clusters;
 the daily `prune_stale_data` job reclaims images that fall out of use
 everywhere (see pruning.py).

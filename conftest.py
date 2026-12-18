@@ -10,6 +10,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "kubeposture.settings")
 os.environ.setdefault("TESTING_HARNESS_ENABLED", "true")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
@@ -34,3 +36,20 @@ def pytest_configure(config):
         **getattr(settings, "STORAGES", {}),
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
     }
+
+
+@pytest.fixture(scope="session")
+def ingest_key():
+    from core import devtoken
+
+    return devtoken.new_key()
+
+
+@pytest.fixture
+def ingest_token(ingest_key) -> str:
+    """A bearer token the ingest API accepts, for any cluster: a signed OIDC token and
+    the `TrustedIdentity` that trusts its key (core.devtoken). Needs database access."""
+    from core import devtoken
+
+    devtoken.trust(ingest_key, name="test-ingest")
+    return devtoken.sign(ingest_key)

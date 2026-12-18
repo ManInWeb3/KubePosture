@@ -8,9 +8,8 @@ import pytest
 from kubeposture_importer.snapshot_index import build_index
 from kubeposture_importer.sources.folder import collect_from_folder
 
-from core.api.auth import generate_token
 from core.constants import ImportMarkState
-from core.models import Cluster, Finding, ImportMark, IngestQueue, IngestToken, Workload
+from core.models import Cluster, Finding, ImportMark, IngestQueue, Workload
 from core.services.inventory import default_finding_qs, restrict_to_currently_deployed_images
 from core.services.worker import drain_until_empty
 
@@ -28,10 +27,8 @@ def fixture_dir(request):
 
 
 @pytest.fixture
-def token() -> str:
-    plain, hashed = generate_token()
-    IngestToken.objects.create(name="e2e-realdata", token_hash=hashed)
-    return plain
+def token(ingest_token) -> str:
+    return ingest_token
 
 
 def test_first_cycle_matches_golden_and_second_cycle_reaps_cleanly(live_server, token, fixture_dir, tmp_path):

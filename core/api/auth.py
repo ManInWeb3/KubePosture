@@ -1,84 +1,34 @@
-"""Auth for the importer and the gate.
+"""Auth for the importer and the gate: an OIDC workload identity, sent as
+`Authorization: Bearer <JWT>` and verified against the `TrustedIdentity` rows
+(`core.oidc`). A projected service account token of a cluster for ingest, a CI
+job's token for the gate. There are no static tokens.
 
-Two ways in, both `Authorization: Bearer <…>`:
+An ingest identity writes only the cluster it is bound to; the cluster is
+named by the payload's `cluster` field and auto-registered on first
+observation (CLAUDE.md D2).
 
-- An OIDC workload identity (`core.oidc`, `TrustedIdentity`): a projected
-  service account token of a cluster (ingest), or a CI job's token (gate).
-  An ingest identity bound to a cluster writes that cluster only.
-- A named `IngestToken` (hashed bearer secret), ingest only, NOT bound to a
-  cluster: the cluster comes from the payload's `cluster` field and is
-  auto-registered on first observation (CLAUDE.md D2). `INGEST_TOKENS_ENABLED`
-  false refuses them once every importer uses its identity.
-
-On success `request.user` is anonymous and `request.auth` is the
-`IngestToken` row or an `oidc.Principal`. Mismatched / missing payload
-cluster → 400, a cluster outside the identity's binding → 403
-(`require_cluster`).
+On success `request.user` is anonymous and `request.auth` is an
+`oidc.Principal`. Mismatched / missing payload cluster → 400, a cluster
+outside the identity's binding → 403 (`require_cluster`).
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
-import secrets
 
-from django.conf import settings
 from rest_framework import authentication, exceptions
 from rest_framework.permissions import BasePermission
 
 from core import oidc
-from core.models import Cluster, IngestToken
+from core.models import Cluster
 
 log = logging.getLogger("core.api.auth")
 
 # Names a new cluster may be registered under: DNS-style, ASCII. The name
 # is rendered in URLs, HTML attributes and log lines.
 CLUSTER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}", re.ASCII)
-
-
-def hash_token(plain: str) -> str:
-    return hashlib.sha256(plain.encode("utf-8")).hexdigest()
-
-
-def generate_token() -> tuple[str, str]:
-    """Returns (plain, hashed). Plain is shown once; hash is persisted."""
-    plain = secrets.token_urlsafe(32)
-    return plain, hash_token(plain)
-
-
-class IngestBearerAuthentication(authentication.BaseAuthentication):
-    keyword = "Bearer"
-
-    def authenticate(self, request):
-        header = authentication.get_authorization_header(request).decode("latin-1")
-        if not header:
-            return None
-        parts = header.split()
-        if len(parts) != 2 or parts[0] != self.keyword:
-            return None
-        plain = parts[1]
-        if oidc.looks_like_jwt(plain):
-            return None  # a workload identity token: WorkloadIdentityAuthentication's
-        if not getattr(settings, "INGEST_TOKENS_ENABLED", True):
-            raise exceptions.AuthenticationFailed("Ingest tokens are disabled; use the workload identity")
-        token_row = (
-            IngestToken.objects
-            .filter(token_hash=hash_token(plain), revoked_at__isnull=True)
-            .first()
-        )
-        if not token_row:
-            raise exceptions.AuthenticationFailed("Invalid bearer token")
-        # Mark used; coarse, no per-request lock contention concerns yet.
-        from django.utils import timezone
-        IngestToken.objects.filter(id=token_row.id).update(
-            last_used_at=timezone.now(),
-        )
-        # request.user stays anonymous; request.auth carries the IngestToken.
-        from django.contrib.auth.models import AnonymousUser
-        return AnonymousUser(), token_row
-
-    def authenticate_header(self, request):
-        return self.keyword
+# An ingest identity's binding that matches every cluster; not a valid cluster name.
+ANY_CLUSTER = "*"
 
 
 class WorkloadIdentityAuthentication(authentication.BaseAuthentication):
@@ -112,7 +62,7 @@ class GateIdentityAuthentication(WorkloadIdentityAuthentication):
     scope = "gate"
 
 
-INGEST_AUTHENTICATION = [IngestIdentityAuthentication, IngestBearerAuthentication]
+INGEST_AUTHENTICATION = [IngestIdentityAuthentication]
 
 
 def _principal(request, scope: str) -> oidc.Principal | None:
@@ -121,10 +71,10 @@ def _principal(request, scope: str) -> oidc.Principal | None:
 
 
 class IsIngestAuthenticated(BasePermission):
-    """An ingest token, or a workload identity of scope ingest."""
+    """A workload identity of scope ingest."""
 
     def has_permission(self, request, view):
-        return isinstance(request.auth, IngestToken) or _principal(request, "ingest") is not None
+        return _principal(request, "ingest") is not None
 
 
 class IsGateAuthenticated(BasePermission):
@@ -139,11 +89,17 @@ def may_record(request) -> bool:
     return bool(p and p.may_record)
 
 
+def _bound_to(binding: str, name: str) -> bool:
+    # ANY_CLUSTER is never accepted from configuration (sync_trusted_identities refuses it):
+    # only the tests and the DEBUG-only `dev_ingest_token` command make such a row.
+    return binding == name or binding == ANY_CLUSTER
+
+
 def check_cluster_binding(request, name: str) -> None:
     """403 when an ingest identity names a cluster other than the one it is bound to
     (an ingest identity with no cluster writes none)."""
     p = _principal(request, "ingest")
-    if p is not None and p.cluster != name:
+    if p is not None and not _bound_to(p.cluster, name):
         log.warning("oidc.cluster_mismatch", extra={"identity": p.name, "bound": p.cluster, "named": name})
         raise exceptions.PermissionDenied(f"identity {p.name} may not write cluster {name!r}")
 
@@ -151,14 +107,13 @@ def check_cluster_binding(request, name: str) -> None:
 def require_cluster(request, payload_cluster_name: str) -> Cluster:
     """Resolve the cluster the request is targeting.
 
-    The name comes from the payload. A static token may name any
-    cluster; a workload identity only the one it is bound to
-    (`check_cluster_binding`). Auto-registers the Cluster row if
+    The name comes from the payload; an identity may name only the
+    cluster it is bound to (`check_cluster_binding`). Auto-registers the Cluster row if
     missing (CLAUDE.md D2 "Auto-registration"). Raises if the
     payload didn't supply a cluster name, or a new one is not
     `CLUSTER_NAME_RE`.
     """
-    if not (isinstance(request.auth, IngestToken) or _principal(request, "ingest")):
+    if not _principal(request, "ingest"):
         raise exceptions.NotAuthenticated()
     name = (payload_cluster_name or "").strip()
     if not name:

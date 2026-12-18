@@ -72,8 +72,9 @@ python manage.py migrate
 python manage.py setup_rbac
 ```
 
-Creates the three role Groups — `viewer`, `SecEngineer`, `admin` — that
-the Access UI assigns to users. Idempotent; re-run any time.
+Creates the three role Groups — `viewer`, `SecEngineer`, `admin`. Who
+gets which comes from the `access` configuration
+([docs/components.md](docs/components.md#access)). Idempotent; re-run any time.
 
 ### 6. Create a Django superuser (for the admin UI)
 
@@ -90,7 +91,7 @@ python manage.py runserver
 Open http://localhost:8000/admin/ and log in with the superuser. The
 admin lists every model — Cluster, Namespace, Workload, WorkloadAlias,
 WorkloadImageObservation, WorkloadSignal, Image, Finding, FindingAction,
-ImportMark, IngestQueue, IngestToken, Snapshot, EpssScore, KevEntry,
+ImportMark, IngestQueue, TrustedIdentity, Snapshot, EpssScore, KevEntry,
 ScanInconsistency, UserPreference.
 
 There is no custom UI in this milestone. Read + act through Django
@@ -181,9 +182,9 @@ kubectl get clustercompliancereports -o json  > /tmp/kp-snap/trivy/clustercompli
 kubectl get policyreports -A -o json          > /tmp/kp-snap/kyverno/policyreports.json
 kubectl get clusterpolicyreports -o json      > /tmp/kp-snap/kyverno/clusterpolicyreports.json
 
-# 2. Mint a bearer token (only the plain token is shown — once).
-#    Tokens are NOT cluster-bound; the name is just a human label.
-TOKEN=$(python manage.py create_ingest_token my-laptop | tail -1)
+# 2. Get a development token (needs DEBUG=True; valid one hour, any cluster).
+#    A deployment has no such tokens: importers use their cluster's identity.
+TOKEN=$(python manage.py dev_ingest_token | tail -1)
 
 # 3. Replay the capture into your local central. The importer uploads
 #    one gzip bundle per kind, then commits the import atomically —
@@ -204,7 +205,7 @@ Same flow, but instead of `--from-folder` point the importer at a
 kubeconfig:
 
 ```bash
-TOKEN=$(python manage.py create_ingest_token my-laptop | tail -1)
+TOKEN=$(python manage.py dev_ingest_token | tail -1)
 
 KUBEPOSTURE_URL=http://localhost:8000 KUBEPOSTURE_TOKEN=$TOKEN \
   python scripts/import-cluster.py <cluster-name> \
@@ -337,7 +338,7 @@ re-run on the same triggers (or just on demand).
 | `prune_stale_data` | daily | DB hygiene — prunes `IngestQueue` leftovers (14d; normally empty, see [docs/pruning.md](docs/pruning.md)), `ImportMark` REAPED (90d), `ScanInconsistency` (30d), stale `Finding` rows (180d), `SbomComponent` on long-undeployed images (90d), gate candidates that never reached the mirror (120d). Configurable per target. |
 | `prune_snapshots` | daily or weekly | Deletes Snapshot rows older than `SNAPSHOT_RETENTION_DAYS` (default 365) |
 | `recalculate_priorities` | on-demand or weekly | After a scoring tweak in `core/urgency.py`, or after a bulk enrichment refresh |
-| `reset_runtime_data --yes` | manual only | Wipe runtime tables (workloads / findings / queue / marks / snapshots) while preserving Cluster + IngestToken + EPSS/KEV |
+| `reset_runtime_data --yes` | manual only | Wipe runtime tables (workloads / findings / queue / marks / snapshots) while preserving Cluster + TrustedIdentity + EPSS/KEV |
 
 Quick local cron (one-shot housekeeping pass):
 
@@ -455,8 +456,8 @@ PR rather than by a user at install time.
 | Task | Command |
 |---|---|
 | Reset the dev DB (full schema rebuild) | `docker compose exec db psql -U kubeposture -d postgres -c 'DROP DATABASE IF EXISTS kubeposture' -c 'CREATE DATABASE kubeposture'` then `python manage.py migrate` |
-| Reset runtime data only (preserves clusters / tokens / EPSS / KEV) | `python manage.py reset_runtime_data --yes` |
-| Mint an ingest bearer token | `python manage.py create_ingest_token <name> [--description "..."]` |
+| Reset runtime data only (preserves clusters / identities / EPSS / KEV) | `python manage.py reset_runtime_data --yes` |
+| Get a development ingest token (`DEBUG` only) | `python manage.py dev_ingest_token` |
 | Drain the ingest queue (loop) | `python manage.py process_ingest_queue` |
 | Drain the ingest queue (single batch) | `python manage.py process_ingest_queue --once [--limit 100]` |
 | Force a priority recompute | `python manage.py recalculate_priorities [--cluster <name>]` |
@@ -497,7 +498,7 @@ core/
     bundle_ingest.py     # bundle spool/verify/store, commit, abort
     reaper.py            # claim-first reaps, delete-at-reap, discards
   api/
-    auth.py              # bearer-token auth + IngestToken hashing
+    auth.py              # OIDC workload identity auth, cluster binding
     views.py             # /api/v1/imports/pending/*  /cluster-metadata/sync/
     views_bundles.py     # /api/v1/imports/<id>/bundles/<kind>/  commit/  abort/
     testing_views.py     # /api/v1/testing/*  (gated on settings flag)

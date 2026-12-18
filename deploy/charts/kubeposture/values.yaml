@@ -152,9 +152,6 @@ app:
     # -- Password login: on | loopback (only on a port-forward to the pod,
     # for break-glass) | off. With JWT_AUTH_ENABLED, set loopback.
     # PASSWORD_LOGIN: "loopback"
-    # -- Static ingest tokens (UI-issued); false once every importer uses
-    # its workload identity (trustedIdentities).
-    # INGEST_TOKENS_ENABLED: "true"
     # -- Registry prefixes stripped before matching repositories, e.g. a
     # mirror's "registry.example.com/mirror/".
     # CVE_MIRROR_PREFIXES: ""
@@ -366,9 +363,33 @@ networkPolicy:
 #     enabled: {type: boolean}
 # @schema
 # -- OIDC identities allowed to call ingest (a cluster's ServiceAccount
-# token, bound to that cluster) or gate (a CI job). Synced by the setup Job;
-# the list is the whole truth. docs/components.md#workload-identity.
+# token, bound to that cluster) or gate (a CI job): the only way in for an
+# importer or a pipeline, there are no static tokens. Synced by the setup
+# Job; the list is the whole truth, an identity removed here is deleted.
+# `jwks` holds the issuer's keys when they are not published
+# (`kubectl get --raw /openid/v1/jwks`). docs/components.md#workload-identity.
 trustedIdentities: []
+
+# @schema
+# type: object
+# additionalProperties: false
+# properties:
+#   defaultRole: {type: string, enum: [viewer, SecEngineer, admin, none]}
+#   roles:
+#     type: object
+#     additionalProperties: false
+#     properties:
+#       viewer: {type: array, items: {type: string, minLength: 3}}
+#       SecEngineer: {type: array, items: {type: string, minLength: 3}}
+#       admin: {type: array, items: {type: string, minLength: 3}}
+# @schema
+# -- Who has which role, by single sign-on email:
+# `{defaultRole: viewer, roles: {admin: [email1, email2], SecEngineer: [...]}}`.
+# `defaultRole` is for users the lists do not name; `none` refuses them.
+# Applied at every login and by the setup Job; shown read-only on the Access
+# page. Empty = roles are not managed here and a new user becomes a viewer.
+# Superusers (adminUser) are never changed. docs/components.md#access.
+access: {}
 
 # @schema
 # type: object

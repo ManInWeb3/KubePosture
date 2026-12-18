@@ -1,0 +1,2 @@
+{# i: an identity decorated by core.trust. The bound cluster links to its page once it has imported. #}
+{% if i.api == "Ingest" and i.cluster %}Writes cluster {% if i.cluster_pk %}<a href="{% url 'cluster-detail' i.cluster_pk %}">{{ i.cluster }}</a>{% else %}{{ i.cluster }} <span class="text-muted small">(no import yet)</span>{% endif %}{% else %}{{ i.may }}{% endif %}

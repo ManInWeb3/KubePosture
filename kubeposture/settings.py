@@ -311,9 +311,9 @@ CVE_MIRROR_PREFIXES = env.list("CVE_MIRROR_PREFIXES", default=[])
 GATES_CONFIG_FILE = env.str("GATES_CONFIG_FILE", default="")
 # The largest evaluate request the gate reads (findings and package lists of a release's images).
 GATE_MAX_BODY_BYTES = env.int("GATE_MAX_BODY_BYTES", default=64 * 1024 * 1024)
-# Static ingest tokens accepted next to workload identities. Turn off once every importer
-# authenticates with its cluster's service account token.
-INGEST_TOKENS_ENABLED = env.bool("INGEST_TOKENS_ENABLED", default=True)
+# The access configuration (core.access): who has which role. Empty: roles are not managed
+# by configuration and a new SSO user becomes a viewer.
+ACCESS_CONFIG_FILE = env.str("ACCESS_CONFIG_FILE", default="")
 OIDC_JWKS_CACHE_TTL = env.int("OIDC_JWKS_CACHE_TTL", default=3600)
 OIDC_HTTP_TIMEOUT = env.int("OIDC_HTTP_TIMEOUT", default=5)
 # Tests and local issuers only.

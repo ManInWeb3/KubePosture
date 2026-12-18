@@ -12,7 +12,7 @@ from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 
-from core import gates
+from core import gates, trust
 from core.cve import candidates, decisions
 from core.cve.decisions import DecisionError
 from core.models import CandidateRelease, UnitDecision
@@ -28,6 +28,7 @@ class GatesView(LoginRequiredMixin, View):
             "config_file": getattr(settings, "GATES_CONFIG_FILE", "") or "(built-in defaults)",
             "scorer_version": SCORER_VERSION,
             "pending": candidates.pending_approvals(),
+            "callers": trust.rows("gate"),
             "can_decide": decisions.can_decide(request.user),
         })
 

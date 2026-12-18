@@ -124,6 +124,52 @@
   },
   "description": "Central KubePosture deployment — web, queue worker, batch CronJobs. The database is NOT included; use CNPG or any external PostgreSQL 16+.",
   "properties": {
+    "access": {
+      "additionalProperties": false,
+      "description": "Who has which role, by single sign-on email:\n`{defaultRole: viewer, roles: {admin: [email1, email2], SecEngineer: [...]}}`.\n`defaultRole` is for users the lists do not name; `none` refuses them.\nApplied at every login and by the setup Job; shown read-only on the Access\npage. Empty = roles are not managed here and a new user becomes a viewer.\nSuperusers (adminUser) are never changed. docs/components.md#access.",
+      "properties": {
+        "defaultRole": {
+          "enum": [
+            "viewer",
+            "SecEngineer",
+            "admin",
+            "none"
+          ],
+          "type": "string"
+        },
+        "roles": {
+          "additionalProperties": false,
+          "properties": {
+            "SecEngineer": {
+              "items": {
+                "minLength": 3,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "admin": {
+              "items": {
+                "minLength": 3,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "viewer": {
+              "items": {
+                "minLength": 3,
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      "required": [],
+      "title": "access",
+      "type": "object"
+    },
     "adminUser": {
       "additionalProperties": false,
       "description": "Default admin user (created on first install, skipped if it exists).",
@@ -783,7 +829,7 @@
       "type": "array"
     },
     "trustedIdentities": {
-      "description": "OIDC identities allowed to call ingest (a cluster's ServiceAccount\ntoken, bound to that cluster) or gate (a CI job). Synced by the setup Job;\nthe list is the whole truth. docs/components.md#workload-identity.",
+      "description": "OIDC identities allowed to call ingest (a cluster's ServiceAccount\ntoken, bound to that cluster) or gate (a CI job): the only way in for an\nimporter or a pipeline, there are no static tokens. Synced by the setup\nJob; the list is the whole truth, an identity removed here is deleted.\n`jwks` holds the issuer's keys when they are not published\n(`kubectl get --raw /openid/v1/jwks`). docs/components.md#workload-identity.",
       "items": {
         "properties": {
           "audience": {

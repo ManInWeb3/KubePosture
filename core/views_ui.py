@@ -14,9 +14,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from django.contrib import messages
-from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.models import Group, User
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse, HttpResponseForbidden
@@ -26,7 +24,7 @@ from django.utils import timezone
 from django.views import View
 from django.views.generic import RedirectView
 
-from core.api.auth import generate_token
+from core import trust
 from core.constants import (
     Category,
     Environment,
@@ -40,7 +38,6 @@ from core.models import (
     Finding,
     Image,
     ImportMark,
-    IngestToken,
     Namespace,
     SbomComponent,
     UserPreference,
@@ -1055,6 +1052,7 @@ class ClusterDetailView(LoginRequiredMixin, View):
             "has_public_exposure": active.filter(internet_exposed=True).exists(),
             "has_sensitive_data": active.filter(contains_sensitive_data=True).exists(),
             "latest_import": _latest_import(cluster),
+            "identities": trust.rows("ingest", cluster.name),
             "is_admin": _is_admin(request.user),
         }
 
@@ -1239,10 +1237,12 @@ class ProfileView(LoginRequiredMixin, View):
     """`/profile/` — per-user account info + UI preferences.
 
     The template carries two forms:
-    - User info (first_name, last_name, email)
+    - User info (first_name, last_name; email for superusers only)
     - Preferences (`form=preferences`, currently a single `show_help` toggle)
 
     Persisted on `auth.User` and `core.UserPreference` respectively.
+    The email is an identity, not a display field: single sign-on matches accounts by it
+    and roles are looked up by it (core.access), so a user never sets their own.
     """
 
     template_name = "auth/profile.html"
@@ -1269,272 +1269,10 @@ class ProfileView(LoginRequiredMixin, View):
             u = request.user
             u.first_name = request.POST.get("first_name", "").strip()
             u.last_name = request.POST.get("last_name", "").strip()
-            u.email = request.POST.get("email", "").strip()
-            u.save(update_fields=["first_name", "last_name", "email"])
+            fields = ["first_name", "last_name"]
+            if u.is_superuser and "email" in request.POST:
+                u.email = request.POST["email"].strip()
+                fields.append("email")
+            u.save(update_fields=fields)
             messages.success(request, "Profile updated.")
         return redirect("profile")
-
-
-# ── Access (admin-only): users + ingest tokens ───────────────────
-
-
-ROLE_GROUPS = ("viewer", "SecEngineer", "admin")
-
-
-class AdminRequiredMixin(LoginRequiredMixin):
-    """Login + `admin` role required. Returns 403 for non-admins."""
-
-    def dispatch(self, request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return self.handle_no_permission()
-        if not _is_admin(request.user):
-            return HttpResponseForbidden("Admin role required")
-        return super().dispatch(request, *args, **kwargs)
-
-
-def _role_groups_qs():
-    return Group.objects.filter(name__in=ROLE_GROUPS).order_by("name")
-
-
-class UserListView(AdminRequiredMixin, View):
-    """`/access/users/` — list all human users with role + status."""
-
-    template_name = "users/list.html"
-
-    def get(self, request):
-        search = (request.GET.get("search") or "").strip()
-        role = (request.GET.get("role") or "").strip()
-
-        qs = User.objects.prefetch_related("groups").order_by("username")
-        if search:
-            qs = qs.filter(
-                Q(username__icontains=search)
-                | Q(email__icontains=search)
-                | Q(first_name__icontains=search)
-                | Q(last_name__icontains=search)
-            )
-        if role:
-            qs = qs.filter(groups__name=role)
-
-        page = Paginator(qs, 25).get_page(request.GET.get("page", 1))
-        return render(request, self.template_name, {
-            "users": page,
-            "page_obj": page,
-            "groups": _role_groups_qs(),
-            "nav": "access",
-            "settings_tab": "users",
-        })
-
-
-class UserCreateView(AdminRequiredMixin, View):
-    """`/access/users/new/` — create a Django user, assign one role group."""
-
-    template_name = "users/form.html"
-
-    def _ctx(self, selected_role):
-        return {
-            "edit_user": None,
-            "groups": _role_groups_qs(),
-            "selected_role": selected_role,
-            "nav": "access",
-            "settings_tab": "users",
-        }
-
-    def get(self, request):
-        return render(request, self.template_name, self._ctx("viewer"))
-
-    def post(self, request):
-        username = (request.POST.get("username") or "").strip()
-        email = (request.POST.get("email") or "").strip()
-        password = request.POST.get("password") or ""
-        first_name = (request.POST.get("first_name") or "").strip()
-        last_name = (request.POST.get("last_name") or "").strip()
-        is_active = request.POST.get("is_active") == "on"
-        role = (request.POST.get("role") or "").strip()
-
-        if not username:
-            messages.error(request, "Username is required.")
-        elif User.objects.filter(username=username).exists():
-            messages.error(request, f"Username '{username}' already exists.")
-        elif role not in ROLE_GROUPS:
-            messages.error(request, "Pick a role: viewer, SecEngineer, or admin.")
-        elif not password:
-            messages.error(request, "Password is required for new users.")
-        else:
-            user = User.objects.create_user(
-                username=username,
-                email=email,
-                password=password,
-                first_name=first_name,
-                last_name=last_name,
-            )
-            user.is_active = is_active
-            user.save(update_fields=["is_active"])
-            user.groups.set(Group.objects.filter(name=role))
-            messages.success(request, f"User '{username}' created.")
-            return redirect("user-list")
-
-        return render(request, self.template_name, self._ctx(role or "viewer"))
-
-
-class UserEditView(AdminRequiredMixin, View):
-    """`/access/users/<pk>/edit/` — edit profile, role, optional password."""
-
-    template_name = "users/form.html"
-
-    def _ctx(self, user_obj, selected_role):
-        return {
-            "edit_user": user_obj,
-            "groups": _role_groups_qs(),
-            "selected_role": selected_role,
-            "nav": "access",
-            "settings_tab": "users",
-        }
-
-    def get(self, request, pk):
-        user_obj = get_object_or_404(User, pk=pk)
-        current = user_obj.groups.filter(name__in=ROLE_GROUPS).first()
-        return render(request, self.template_name,
-                      self._ctx(user_obj, current.name if current else ""))
-
-    def post(self, request, pk):
-        user_obj = get_object_or_404(User, pk=pk)
-        # A group-`admin` (non-superuser) must not be able to take over a
-        # superuser — resetting its password is a path into the Django
-        # admin — nor lock themselves out by demoting / deactivating
-        # their own account (mirrors UserToggleActiveView's self guard).
-        if user_obj.is_superuser and not request.user.is_superuser:
-            return HttpResponseForbidden("Only a superuser can edit a superuser")
-        is_self = user_obj == request.user
-
-        user_obj.first_name = (request.POST.get("first_name") or "").strip()
-        user_obj.last_name = (request.POST.get("last_name") or "").strip()
-        user_obj.email = (request.POST.get("email") or "").strip()
-        update_fields = ["first_name", "last_name", "email"]
-        if not is_self:
-            user_obj.is_active = request.POST.get("is_active") == "on"
-            update_fields.append("is_active")
-        user_obj.save(update_fields=update_fields)
-
-        role = (request.POST.get("role") or "").strip()
-        if role in ROLE_GROUPS and not is_self:
-            user_obj.groups.set(Group.objects.filter(name=role))
-
-        new_password = request.POST.get("new_password") or ""
-        if new_password:
-            user_obj.set_password(new_password)
-            user_obj.save(update_fields=["password"])
-            if is_self:
-                update_session_auth_hash(request, user_obj)
-
-        messages.success(request, f"User '{user_obj.username}' updated.")
-        return redirect("user-list")
-
-
-class UserToggleActiveView(AdminRequiredMixin, View):
-    """`POST /access/users/<pk>/toggle-active/` — flip `is_active`."""
-
-    def post(self, request, pk):
-        user_obj = get_object_or_404(User, pk=pk)
-        # Same guard as UserEditView: a group-`admin` cannot act on a superuser.
-        if user_obj.is_superuser and not request.user.is_superuser:
-            return HttpResponseForbidden("Only a superuser can edit a superuser")
-        if user_obj == request.user:
-            messages.error(request, "Cannot deactivate your own account.")
-            return redirect("user-list")
-        user_obj.is_active = not user_obj.is_active
-        user_obj.save(update_fields=["is_active"])
-        verb = "activated" if user_obj.is_active else "deactivated"
-        messages.success(request, f"User '{user_obj.username}' {verb}.")
-        return redirect("user-list")
-
-
-# ── Ingest tokens ────────────────────────────────────────────────
-
-
-def _render_token_list(request, reveal: dict[int, str] | None = None):
-    """The token list. `reveal` maps a token id to its plain value, shown
-    once in the response to the create / regenerate POST itself: the plain
-    value is never stored server-side, not even in the session."""
-    reveal = reveal or {}
-    rows = [
-        {"obj": tok, "new_key": reveal.get(tok.id)}
-        for tok in IngestToken.objects.order_by("-created_at")
-    ]
-    return render(request, "settings/tokens.html", {
-        "tokens": rows,
-        "nav": "access",
-        "settings_tab": "tokens",
-    })
-
-
-class TokenListView(AdminRequiredMixin, View):
-    """`/access/tokens/` — list ingest tokens."""
-
-    def get(self, request):
-        return _render_token_list(request)
-
-
-class TokenCreateView(AdminRequiredMixin, View):
-    """`POST /access/tokens/create/` — create token, show its plain value once."""
-
-    def post(self, request):
-        name = (request.POST.get("name") or "").strip()
-        description = (request.POST.get("description") or "").strip()
-
-        if not name:
-            messages.error(request, "Name is required.")
-            return redirect("token-list")
-        if IngestToken.objects.filter(name=name).exists():
-            messages.error(request, f"Token '{name}' already exists.")
-            return redirect("token-list")
-
-        plain, hashed = generate_token()
-        tok = IngestToken.objects.create(
-            name=name,
-            description=description,
-            token_hash=hashed,
-        )
-        messages.success(
-            request,
-            f"Token '{name}' created. Copy it now — it won't be shown again.",
-        )
-        return _render_token_list(request, {tok.id: plain})
-
-
-class TokenRegenerateView(AdminRequiredMixin, View):
-    """`POST /access/tokens/<pk>/regenerate/` — rotate the secret in place.
-
-    Overwrites `token_hash` with a fresh value and resets `last_used_at`.
-    The old token stops working immediately. `created_at` is preserved
-    (it tracks the row, not the current secret).
-    """
-
-    def post(self, request, pk):
-        tok = get_object_or_404(IngestToken, pk=pk, revoked_at__isnull=True)
-        plain, hashed = generate_token()
-        tok.token_hash = hashed
-        tok.last_used_at = None
-        tok.save(update_fields=["token_hash", "last_used_at"])
-        messages.success(
-            request,
-            f"Token '{tok.name}' regenerated. Old token is now invalid.",
-        )
-        return _render_token_list(request, {tok.id: plain})
-
-
-class TokenDeleteView(AdminRequiredMixin, View):
-    """`POST /access/tokens/<pk>/delete/` — hard delete the row.
-
-    Allowed regardless of revoked state — the row carries no secret value
-    that can be replayed (only a hash), so deletion is purely cosmetic.
-    """
-
-    def post(self, request, pk):
-        tok = get_object_or_404(IngestToken, pk=pk)
-        name = tok.name
-        tok.delete()
-        messages.success(request, f"Token '{name}' deleted.")
-        return redirect("token-list")
-
-

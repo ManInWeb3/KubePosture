@@ -4,27 +4,24 @@
 {% block title %}Access — KubePosture{% endblock %}
 {% block breadcrumbs %}
 <ol class="breadcrumb" aria-label="breadcrumbs">
-  {% if settings_tab and settings_tab != 'access' %}
   <li class="breadcrumb-item"><a href="{% url 'user-list' %}">Access</a></li>
-  <li class="breadcrumb-item active" aria-current="page">{% if settings_tab == 'tokens' %}Tokens{% else %}Users{% endif %}</li>
-  {% else %}
-  <li class="breadcrumb-item active" aria-current="page">Access</li>
-  {% endif %}
+  {% block access_crumbs %}
+  <li class="breadcrumb-item active" aria-current="page">{% if settings_tab == 'identities' %}Service accounts{% else %}Users{% endif %}</li>
+  {% endblock %}
 </ol>
 {% endblock %}
 
 {% block content %}
 {% help "Access" %}
-  <p><strong>What it is:</strong> the admin landing for everything that grants
-  access to KubePosture — human users, RBAC groups, and cluster ingest tokens.
-  Tabs above switch between them.</p>
-  <p><strong>Where the data comes from:</strong> Django auth (users, groups)
-  and the <code>core.IngestToken</code> table (one token per cluster, hashed at
-  rest). New rows are created here, not by the import pipeline.</p>
-  <p class="mb-0"><strong>How to use:</strong> grant new humans the
-  <code>viewer</code> / <code>SecEngineer</code> / <code>admin</code> group; mint
-  one ingest token per cluster on first install and configure the import
-  CronJob with it.</p>
+  <p><strong>What it is:</strong> who may use KubePosture. <em>Users</em> are people
+  and their role; <em>Service accounts</em> are the importers and CI pipelines that
+  call the ingest and gate APIs.</p>
+  <p><strong>Where the data comes from:</strong> the deployment's configuration.
+  Roles come from the chart value <code>access</code>, service accounts from
+  <code>trustedIdentities</code>.</p>
+  <p class="mb-0"><strong>How to change it:</strong> change the configuration and
+  deploy it. Nothing is edited here, so every change is reviewed and recorded where
+  the configuration lives.</p>
 {% endhelp %}
 
 <!-- Tabs -->
@@ -40,12 +37,13 @@
     </a>
   </li>
   <li class="nav-item">
-    <a class="nav-link{% if settings_tab == 'tokens' %} active{% endif %}" href="{% url 'token-list' %}">
+    <a class="nav-link{% if settings_tab == 'identities' %} active{% endif %}" href="{% url 'identity-list' %}">
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="me-1">
-        <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+        <rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/>
+        <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
       </svg>
-      Tokens
+      Service accounts
     </a>
   </li>
 </ul>

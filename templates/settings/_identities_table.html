@@ -1,0 +1,33 @@
+{% load access_tags %}
+{# rows: core.trust.rows(); hide_cluster: on a cluster's own page; empty: the text when there are none. Read-only. #}
+<div class="table-responsive">
+  <table class="table table-vcenter card-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Who</th>
+        <th>May</th>
+        <th>Signed by</th>
+        <th>Last used</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for i in rows %}
+      <tr>
+        <td>{% if request.user|is_admin %}<a href="{% url 'identity-detail' i.pk %}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td>
+        <td class="small" title="{{ i.subject }}">{% for line in i.who %}<div>{{ line }}</div>{% endfor %}</td>
+        <td>{% if hide_cluster %}{{ i.may }}{% else %}{% include "settings/_identity_may.html" %}{% endif %}</td>
+        <td>{{ i.provider }}</td>
+        <td class="text-muted text-nowrap">{{ i.last_used_at|date:"Y-m-d H:i"|default:"Never" }}</td>
+        <td>
+          {% if i.enabled %}<span class="badge bg-success-lt text-success">Enabled</span>
+          {% else %}<span class="badge bg-secondary-lt text-secondary">Disabled</span>{% endif %}
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="6" class="text-center text-muted py-4">{{ empty }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
