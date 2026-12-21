@@ -1,0 +1,54 @@
+name: kubeposture
+
+# Push mode (KubePosture docs/supply-chain-policy.md): each commit on main goes to KubePosture,
+# then KubePosture's proposals become pull requests here, one per component or tool, never
+# rewritten once open. Hourly too: new findings, renewals, tools learned since, and the policy
+# pushed again in case a push was missed. KubePosture holds no credential for this repository.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: kubeposture
+  cancel-in-progress: false
+
+env:
+  # The KubePosture release this repository talks to: move it with KubePosture's.
+  KUBEPOSTURE_IMAGE: ghcr.io/maninweb3/kubeposture:0.7.1
+
+jobs:
+  kubeposture:
+    name: kubeposture
+    # KubePosture trusts this workflow on main only (its identity of scope policy).
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write         # proposal branches
+      pull-requests: write    # proposal pull requests
+      actions: write          # start check.yml on a new proposal branch
+      id-token: write         # the OIDC token KubePosture checks
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Push the policy, open the proposals
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Repository variable: KubePosture's gate URL. Secrets only behind Cloudflare Access.
+          KUBEPOSTURE_URL: ${{ vars.KUBEPOSTURE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.KUBEPOSTURE_CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.KUBEPOSTURE_CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" \
+            -e GITHUB_TOKEN -e GITHUB_REPOSITORY -e GITHUB_SHA -e GITHUB_REF -e GITHUB_SERVER_URL -e GITHUB_API_URL \
+            -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            -e KUBEPOSTURE_URL -e CF_ACCESS_CLIENT_ID -e CF_ACCESS_CLIENT_SECRET \
+            -e GITHUB_STEP_SUMMARY=/summary.md -v "$GITHUB_STEP_SUMMARY:/summary.md" \
+            -v "$PWD:/policy:ro" "$KUBEPOSTURE_IMAGE" \
+            python scripts/kp_policy.py --dir /policy

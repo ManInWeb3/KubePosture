@@ -9,7 +9,7 @@ One image, one Deployment per component; `KUBEPOSTURE_COMPONENT` picks the route
 | `all` (default) | everything | `<fullname>` |
 | `web` | UI, read API, admin, login | `<fullname>` |
 | `ingest` | `/api/v1/imports/…`, `/api/v1/cluster-metadata/sync/` | `<fullname>-ingest` |
-| `gate` | `/api/v1/gate/…` | `<fullname>-gate` |
+| `gate` | `/api/v1/gate/…` (incl. `gate/policy/…`) | `<fullname>-gate` |
 
 Every component answers `/healthz` and `/readyz`. Expose each Service only to its audience: ingest to the clusters' importers, gate to CI, web to people.
 
@@ -24,6 +24,7 @@ There are no static tokens. A caller sends an OIDC token its platform signs: a c
 
 - Scope `ingest`: bound to one `cluster`; a payload naming another cluster gets 403.
 - Scope `gate`: `may_record` lets it record verdicts; without it, dry runs only.
+- Scope `policy`: the policy repository's workflow (push mode, [supply-chain-policy.md](supply-chain-policy.md#push-mode-default)); `may_record` lets it push the policy; without it, proposals only.
 
 Declare them in chart value `trustedIdentities`. The setup Job syncs them and the list is the whole truth: a removed entry is deleted. Identities made by hand before 0.7.0 are not deleted silently: the setup Job fails and names them until you list them (which keeps them) or run `manage.py sync_trusted_identities --prune` once. They are shown read-only, with who each one is (a ServiceAccount, or a repository, ref and workflow) and when its token was last accepted: Access → Service accounts (admins), a cluster's page (its importers), the Gates page (the CI callers).
 

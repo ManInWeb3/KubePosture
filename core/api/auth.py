@@ -1,7 +1,8 @@
 """Auth for the importer and the gate: an OIDC workload identity, sent as
 `Authorization: Bearer <JWT>` and verified against the `TrustedIdentity` rows
 (`core.oidc`). A projected service account token of a cluster for ingest, a CI
-job's token for the gate. There are no static tokens.
+job's token for the gate, the policy repository's workflow for the policy API.
+There are no static tokens.
 
 An ingest identity writes only the cluster it is bound to; the cluster is
 named by the payload's `cluster` field and auto-registered on first
@@ -62,6 +63,10 @@ class GateIdentityAuthentication(WorkloadIdentityAuthentication):
     scope = "gate"
 
 
+class PolicyIdentityAuthentication(WorkloadIdentityAuthentication):
+    scope = "policy"
+
+
 INGEST_AUTHENTICATION = [IngestIdentityAuthentication]
 
 
@@ -82,6 +87,18 @@ class IsGateAuthenticated(BasePermission):
 
     def has_permission(self, request, view):
         return _principal(request, "gate") is not None
+
+
+class IsPolicyAuthenticated(BasePermission):
+    """A workload identity of scope policy: the policy repository's workflow."""
+
+    def has_permission(self, request, view):
+        return _principal(request, "policy") is not None
+
+
+def may_push_policy(request) -> bool:
+    p = _principal(request, "policy")
+    return bool(p and p.may_record)
 
 
 def may_record(request) -> bool:

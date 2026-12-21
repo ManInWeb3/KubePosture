@@ -30,6 +30,10 @@ class PolicyState(models.Model):
     synced_at = models.DateTimeField(null=True, blank=True, help_text="Last sync that applied a commit.")
     checked_at = models.DateTimeField(null=True, blank=True, help_text="Last sync attempt.")
     error = models.TextField(blank=True, help_text="Why the last attempt kept the previous state.")
+    files = models.JSONField(
+        default=dict, blank=True,
+        help_text="path -> text of the policy files in force (policy.yaml, global.yaml, components/): what proposals edit.",
+    )
 
     def __str__(self) -> str:
         return f"policy {self.sha[:12] or '-'} {self.mode}"

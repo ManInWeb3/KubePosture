@@ -53,6 +53,10 @@ class PolicyRepoError(Exception):
     """A policy repository operation failed. The message says which and why, never a secret."""
 
 
+class NoChange(PolicyRepoError):
+    """A proposal whose files the branch already holds: nothing to commit."""
+
+
 class CredentialsError(PolicyRepoError):
     """The mounted credentials are missing, partial or malformed."""
 
@@ -171,13 +175,12 @@ def load_credentials(directory: str | Path) -> Credentials:
 
 
 def from_settings(*, transport: Transport | None = None) -> PolicyRepo | None:
-    """The configured repository; None when POLICY_REPO_URL is empty."""
+    """The configured repository KubePosture reads itself; None when POLICY_REPO_URL is empty, or in
+    push mode (no POLICY_REPO_CREDENTIALS_DIR: the repository's workflow sends its commits)."""
     url = settings.POLICY_REPO_URL.strip()
-    if not url:
-        return None
     directory = settings.POLICY_REPO_CREDENTIALS_DIR.strip()
-    if not directory:
-        raise CredentialsError("POLICY_REPO_URL is set but POLICY_REPO_CREDENTIALS_DIR is not")
+    if not url or not directory:
+        return None
     return GitHubRepo(url, settings.POLICY_REPO_REF, load_credentials(directory),
                       api_url=settings.POLICY_REPO_API_URL, transport=transport,
                       timeout=settings.POLICY_REPO_HTTP_TIMEOUT)
@@ -363,7 +366,7 @@ class GitHubRepo:
             elif current is None or current[0] != _blob_sha(content):
                 effective[path] = content
         if not effective:
-            raise PolicyRepoError(f"no change: {branch} would equal {self.ref}")
+            raise NoChange(f"no change: {branch} would equal {self.ref}")
         new_tree = self._write_tree(tree, effective)
         _, commit, _ = self._call("POST", f"{self._repo}/git/commits",
                                   {"message": title, "tree": new_tree, "parents": [base]}, ok=(201,))
@@ -390,6 +393,14 @@ class GitHubRepo:
         self._call("PATCH", f"{self._repo}/pulls/{number}", {"state": "closed"})
         self._call("DELETE", f"{self._repo}/git/refs/heads/{quote(branch)}", ok=(204,), allow=(404, 422))
         return True
+
+    def dispatch(self, workflow: str, branch: str) -> None:
+        """Run `workflow` (a file name in .github/workflows) on `branch`: commits made with a workflow's
+        GITHUB_TOKEN start no pull_request run, so the repository's check is started this way."""
+        _check_branch(branch, "")
+        if not _NAME.match(workflow):
+            raise PolicyRepoError(f"workflow {workflow!r}: a file name in .github/workflows")
+        self._call("POST", f"{self._repo}/actions/workflows/{quote(workflow)}/dispatches", {"ref": branch}, ok=(204,))
 
     def open_prs(self, prefix: str) -> list[PullRequest]:
         full_name = f"{self.owner}/{self.name}".lower()
@@ -586,6 +597,7 @@ class MemoryRepo:
         self.refs: dict[str, str] = {}          # branch -> commit sha
         self.objects: dict[str, MemoryCommit] = {}
         self.prs: dict[int, MemoryPR] = {}
+        self.dispatched: list[tuple[str, str]] = []     # (workflow, branch)
         if files:
             self.init_commit(files, "initial")
 
@@ -628,7 +640,7 @@ class MemoryRepo:
             raise PolicyRepoError("the repository is empty: nothing to propose a change to")
         files = _apply(base.files, changes)
         if files == base.files:
-            raise PolicyRepoError(f"no change: {branch} would equal {self.ref}")
+            raise NoChange(f"no change: {branch} would equal {self.ref}")
         self.refs[branch] = self._commit(files, title, base.sha)
         pr = self._open(branch)
         created = pr is None
@@ -652,6 +664,11 @@ class MemoryRepo:
         return [PullRequest(p.number, f"{self.url}/pull/{p.number}", p.branch, p.title, p.draft)
                 for p in sorted(self.prs.values(), key=lambda p: p.number)
                 if p.state == "open" and p.branch.startswith(prefix)]
+
+    def dispatch(self, workflow: str, branch: str) -> None:
+        if branch not in self.refs:
+            raise PolicyRepoError(f"no branch {branch!r}")
+        self.dispatched.append((workflow, branch))
 
     def push(self, changes: dict[str, bytes | None], message: str = "change") -> str:
         """A commit straight to `ref`, as a person pushing."""

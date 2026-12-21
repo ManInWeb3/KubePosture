@@ -208,7 +208,8 @@ def test_command_not_configured(settings, capsys):
 
 
 @pytest.mark.django_db
-def test_command_syncs_the_configured_repository(monkeypatch, capsys):
+def test_command_syncs_the_configured_repository(monkeypatch, settings, capsys):
+    settings.POLICY_REPO_CREDENTIALS_DIR = "/etc/kubeposture/policy-repo"     # pull mode
     repo = pr.MemoryRepo(_files(comp={"images": ["TODO"]}))
     monkeypatch.setattr(pr, "from_settings", lambda **kw: repo)
     call_command("sync_policy")
@@ -221,6 +222,13 @@ def test_command_syncs_the_configured_repository(monkeypatch, capsys):
     monkeypatch.setattr(pr, "from_settings", lambda **kw: repo)
     with pytest.raises(CommandError, match="gate.mode"):
         call_command("sync_policy")
+
+
+@pytest.mark.django_db
+def test_command_in_push_mode_pulls_nothing(settings, capsys):
+    settings.POLICY_REPO_CREDENTIALS_DIR = ""
+    call_command("sync_policy")
+    assert "push mode" in capsys.readouterr().out and policy.state() is None
 
 
 @pytest.mark.django_db

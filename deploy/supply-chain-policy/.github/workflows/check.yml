@@ -6,6 +6,9 @@ on:
     types: [submitted, dismissed]
   push:
     branches: [main]
+  # Started by the kubeposture workflow on each proposal branch it opens: commits made with a
+  # workflow's GITHUB_TOKEN start no pull_request run. Checked as that branch's pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,31 +20,50 @@ concurrency:
 
 env:
   # The KubePosture release whose check_policy reads these files: move it with KubePosture's.
-  KUBEPOSTURE_IMAGE: ghcr.io/maninweb3/kubeposture:0.7.0
+  KUBEPOSTURE_IMAGE: ghcr.io/maninweb3/kubeposture:0.7.1
 
 jobs:
   policy:
     name: policy
     runs-on: ubuntu-latest
     steps:
+      - name: Pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.ref_name }}
+        # A dispatched run checks the open pull request of its branch, if there is one.
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            read -r PR BASE_SHA HEAD_SHA < <(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" \
+              --jq '.[0] | select(.) | [.number, .base.sha, .head.sha] | @tsv') || true
+          fi
+          { echo "number=$PR"; echo "base=$BASE_SHA"; echo "head=$HEAD_SHA"; } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           path: head
-      - if: github.event.pull_request
+          # A pull request: its merge commit (the default). Dispatched: the branch's head.
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.pr.outputs.head || '' }}
+      - if: steps.pr.outputs.number
         uses: actions/checkout@v4
         with:
           persist-credentials: false
           path: base
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.pr.outputs.base }}
       - name: Count approvals
-        if: github.event.pull_request
+        if: steps.pr.outputs.number
         id: approvals
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
         # Each reviewer's latest review counts, and an approval only if it was given on the head commit.
         run: |
           n=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
@@ -50,7 +72,7 @@ jobs:
           echo "count=$n" >> "$GITHUB_OUTPUT"
       - name: check_policy
         env:
-          IS_PR: ${{ github.event.pull_request && 'true' || 'false' }}
+          IS_PR: ${{ steps.pr.outputs.number && 'true' || 'false' }}
           APPROVALS: ${{ steps.approvals.outputs.count }}
         run: |
           args=(/policy/head --format github)

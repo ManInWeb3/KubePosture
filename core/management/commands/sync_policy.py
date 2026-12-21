@@ -1,8 +1,9 @@
 """Sync the supply-chain policy repository into KubePosture (core.policy).
 
-A CronJob (`cronJobs.syncPolicy`, every 5 minutes). A repository that fails its own
-check keeps the previous state, and the Job fails with the reason. Not configured
-(`POLICY_REPO_URL` empty): nothing to do, learning mode.
+A CronJob (`cronJobs.syncPolicy`, every 5 minutes) in pull mode (a credential mounted). A
+repository that fails its own check keeps the previous state, and the Job fails with the
+reason. Not configured (`POLICY_REPO_URL` empty): nothing to do, learning mode. Push mode
+(no credential): nothing to do, the repository's workflow sends each commit.
 
 Usage:
   manage.py sync_policy [--dir <checkout>]
@@ -39,6 +40,9 @@ class Command(KubePostureCommand):
             out["warnings"] = report.warnings
         elif not policy.configured():
             self.stdout.write("POLICY_REPO_URL is not set: nothing to sync, the gate stays in learning mode")
+            return
+        elif not policy.pulls():
+            self.stdout.write("push mode (no supplyChainPolicy.existingSecret): the repository's workflow sends each commit: nothing to pull")
             return
         else:
             try:

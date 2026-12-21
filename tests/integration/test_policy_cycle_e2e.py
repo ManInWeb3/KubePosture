@@ -186,3 +186,111 @@ def test_policy_cycle(db, client, ci, ingest_token, tmp_path):
     c = _check(client, ci, CM, cm_new, "v1.16.3")
     assert c["verdict"] == "block" and c["items"][0]["state"] == "held"
     assert c["items"][0]["until"].startswith(str(hold_until + timedelta(days=1)))  # held through that day
+
+
+# ── Push mode: the repository's workflow (scripts/kp_policy.py) drives the cycle ──
+
+
+class _Resp:
+    def __init__(self, raw: bytes):
+        self.raw = raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.raw
+
+
+def _through(client):
+    """urlopen for kp_policy.py that answers through the Django test client."""
+    import io
+    from urllib.error import HTTPError
+    from urllib.parse import urlsplit
+
+    def opener(req, timeout=None):
+        r = client.generic("POST", urlsplit(req.full_url).path, req.data, content_type="application/json",
+                           HTTP_AUTHORIZATION=req.get_header("Authorization"))
+        if r.status_code >= 400:
+            raise HTTPError(req.full_url, r.status_code, "error", {}, io.BytesIO(r.content))
+        return _Resp(r.content)
+
+    return opener
+
+
+def test_policy_cycle_push_mode(db, client, ci, ingest_token, key, settings, tmp_path):
+    import kp_policy
+
+    from core.models import PolicyState
+    from core.tests.fake_github import FakeGitHub
+
+    settings.POLICY_REPO_URL = "https://github.com/acme/supply-chain-policy"
+    settings.POLICY_REPO_CREDENTIALS_DIR = ""
+    sub = "repo:acme/supply-chain-policy:ref:refs/heads/main"
+    TrustedIdentity.objects.create(name="policy-repo", scope="policy", issuer=GH, audience="kubeposture-gate",
+                                   subject=sub, may_record=True, jwks=_jwks(key))
+    token = _token(key, sub=sub, repository="acme/supply-chain-policy", ref="refs/heads/main")
+    Cluster.objects.create(name="e2e-prod", environment=Environment.PROD.value, environment_is_manual=True)
+    _import(client, ingest_token, "e2e-prod", [
+        *_app("api", "api", f"{API}:1.0", {"app.kubernetes.io/name": "api"}),
+        *_app("cert-manager", "cert-manager", f"{CM}:v1.16.2",
+              {"app.kubernetes.io/name": "cert-manager", "app.kubernetes.io/instance": "cert-manager"}),
+        APPLICATION,
+    ])
+
+    # The repository, created from the template: no component yet.
+    gh = FakeGitHub()
+    template = {k: v for k, v in proposals.template_files().items() if k != "components/.gitkeep"}
+    checkout = tmp_path / "checkout"
+
+    def run(sha):
+        for path in list(checkout.rglob("*")) if checkout.exists() else []:
+            if path.is_file():
+                path.unlink()
+        for path, data in gh.files().items():
+            (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / path).write_bytes(data)
+        env = {"KUBEPOSTURE_URL": "https://kp.example", "KUBEPOSTURE_TOKEN": token, "GITHUB_TOKEN": gh.token,
+               "GITHUB_REPOSITORY": "acme/supply-chain-policy", "GITHUB_SHA": sha, "GITHUB_REF": "refs/heads/main",
+               "GITHUB_API_URL": "https://api.github.com", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+        return kp_policy.main(["--dir", str(checkout)], env=env, opener=_through(client), transport=gh)
+
+    sha = gh.seed(template)
+    assert run(sha) == 0
+    assert PolicyState.objects.get().sha == sha and PolicyState.objects.get().mode == "learning"
+    opened = {p["head"]["ref"]: p for p in gh.pulls if p["state"] == "open"}
+    assert set(opened) == {"sources/api", "sources/cert-manager"}             # one per learned tool
+    assert sorted(gh.dispatched) == [("check.yml", "sources/api"), ("check.yml", "sources/cert-manager")]
+    cm = gh.files("sources/cert-manager")["components/cert-manager.yaml"].decode()
+    assert "https://charts.jetstack.io/cert-manager" in cm and CM in cm
+
+    # Security fills them in and merges both (a merge: main takes the branch's files).
+    files = gh.files()
+    for branch in opened:
+        for path, data in gh.files(branch).items():
+            if path.startswith("components/"):
+                files[path] = data.replace(b"TODO", b"filled by security")
+    files["policy.yaml"] = files["policy.yaml"].replace(b"mode: learning", b"mode: enforce")
+    sha = gh.seed(files)
+    for p in gh.pulls:
+        p["state"] = "closed"
+    assert run(sha) == 0
+    assert PolicyState.objects.get().sha == sha and PolicyState.objects.get().mode == "enforce"
+    assert not [p for p in gh.pulls if p["state"] == "open"]                   # nothing left to propose
+
+    # Enforce: a new critical finding in api blocks, and the next run drafts the decision.
+    r = _evaluate(client, ci, API, NEW, "1.1", [CRIT])
+    assert r["verdict"] == "block" and not r["not_allowed"]
+    assert run(sha) == 0
+    [draft] = [p for p in gh.pulls if p["state"] == "open"]
+    assert draft["head"]["ref"] == "proposals/api" and draft["draft"]
+    text = gh.files("proposals/api")["components/api.yaml"].decode()
+    assert CRIT["id"] in text and "reason: TODO" in text
+
+    # A broken main is refused and the previous policy stays.
+    bad = gh.seed({**gh.files(), "policy.yaml": b"gate: {mode: sometimes}\n"})
+    assert run(bad) == 1
+    assert PolicyState.objects.get().sha == sha

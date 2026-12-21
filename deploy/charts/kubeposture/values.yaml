@@ -66,7 +66,7 @@
 #       command: {$ref: "#/definitions/command"}
 #       resources: {$ref: "#/definitions/resources"}
 #       activeDeadlineSeconds: {type: integer, minimum: 1, default: 300}
-#       needsPolicyRepo: {type: boolean, default: false, description: "Rendered only when supplyChainPolicy.repo is set."}
+#       needsPolicyRepo: {type: boolean, default: false, description: "Rendered only in pull mode: supplyChainPolicy.repo and existingSecret set."}
 # @schema.root
 
 # -- Django SECRET_KEY — provide either a plaintext value or a secret reference.
@@ -351,7 +351,7 @@ networkPolicy:
 #   required: [name, scope, issuer, audience, subject]
 #   properties:
 #     name: {type: string, minLength: 1}
-#     scope: {type: string, enum: [ingest, gate]}
+#     scope: {type: string, enum: [ingest, gate, policy]}
 #     issuer: {type: string, pattern: '^https://'}
 #     audience: {type: string, minLength: 1}
 #     subject: {type: string, minLength: 1}
@@ -364,8 +364,9 @@ networkPolicy:
 #     enabled: {type: boolean}
 # @schema
 # -- OIDC identities allowed to call ingest (a cluster's ServiceAccount
-# token, bound to that cluster) or gate (a CI job): the only way in for an
-# importer or a pipeline, there are no static tokens. Synced by the setup
+# token, bound to that cluster), gate (a CI job) or policy (the policy
+# repository's workflow, push mode; `may_record` to push the policy): the only
+# way in for an importer or a pipeline, there are no static tokens. Synced by the setup
 # Job; the list is the whole truth, an identity removed here is deleted.
 # `jwks` holds the issuer's keys when they are not published
 # (`kubectl get --raw /openid/v1/jwks`). docs/components.md#workload-identity.
@@ -393,8 +394,10 @@ trustedIdentities: []
 access: {}
 
 # -- The supply-chain policy repository: the release rule (mode, allowed
-# sources, accepted findings, quarantine profiles), synced by the
-# syncPolicy CronJob; proposals opened by proposePolicy.
+# sources, accepted findings, quarantine profiles). Push mode (no
+# existingSecret): the repository's workflow sends each commit and opens the
+# proposals, through a `policy` identity in trustedIdentities. Pull mode
+# (existingSecret): the syncPolicy and proposePolicy CronJobs.
 # docs/supply-chain-policy.md.
 supplyChainPolicy:
   # @schema
@@ -402,6 +405,7 @@ supplyChainPolicy:
   # pattern: '^(https://[^/@\s]+/[^/\s]+/[^/\s]+)?$'
   # @schema
   # -- `https://github.com/<org>/<repo>`; empty = no repository, the gate stays in learning mode.
+  # Push mode: only pushes from this repository's `ref` are taken.
   repo: ""
   # @schema
   # type: string
@@ -412,10 +416,10 @@ supplyChainPolicy:
   # @schema
   # type: string
   # @schema
-  # -- A Secret holding a GitHub App (`app-id`, `installation-id`,
+  # -- Pull mode: a Secret holding a GitHub App (`app-id`, `installation-id`,
   # `private-key`) or a fine-grained token (`token`), scoped to that one
   # repository: read, and Contents + Pull requests write for proposals.
-  # Mounted as files on the web pods and the CronJobs.
+  # Mounted as files on the web pods and the CronJobs. Empty: push mode.
   existingSecret: ""
   # @schema
   # type: string
@@ -560,7 +564,8 @@ cronJobs:
   # $ref: "#/definitions/cronJob"
   # @schema
   # -- Sync the supply-chain policy repository (sync_policy); rendered only
-  # with supplyChainPolicy.repo. A failing repository keeps the previous state.
+  # in pull mode (supplyChainPolicy.repo and existingSecret). A failing
+  # repository keeps the previous state.
   syncPolicy:
     enabled: true
     needsPolicyRepo: true
@@ -579,8 +584,8 @@ cronJobs:
   # $ref: "#/definitions/cronJob"
   # @schema
   # -- Open the policy repository's proposal pull requests (propose_policy):
-  # renewals, drafts for blocking findings, learned sources. Needs write
-  # permission on the repository; off by default.
+  # renewals, drafts for blocking findings, learned sources. Pull mode only,
+  # needs write permission on the repository; off by default.
   proposePolicy:
     enabled: false
     needsPolicyRepo: true

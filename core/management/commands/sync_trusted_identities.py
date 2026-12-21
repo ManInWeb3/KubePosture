@@ -1,7 +1,7 @@
 """Make the TrustedIdentity rows match a YAML file (the chart's `trustedIdentities`).
 
     - name: prod-mgmt-importer
-      scope: ingest                       # ingest | gate
+      scope: ingest                       # ingest | gate | policy
       issuer: https://oidc.eks.ap-northeast-1.amazonaws.com/id/ABC
       audience: kubeposture
       subject: system:serviceaccount:kubeposture-import:kubeposture-import
@@ -13,6 +13,13 @@
       subject: repo:org/infra:environment:registry-mirror
       claims: {repository: org/infra, ref: refs/heads/main}
       may_record: true
+    - name: policy-repo                   # the policy repository's workflow (push mode)
+      scope: policy
+      issuer: https://token.actions.githubusercontent.com
+      audience: kubeposture-gate
+      subject: repo:org/supply-chain-policy:ref:refs/heads/main
+      claims: {repository: org/supply-chain-policy, workflow_ref: "org/supply-chain-policy/.github/workflows/kubeposture.yml@refs/heads/main"}
+      may_record: true                    # policy: may push the policy, not only read proposals
 
 Optional per entry: claims, cluster, may_record, jwks_url, jwks, max_lifetime_seconds, enabled.
 The file is the whole truth: a row it does not list is deleted. `jwks` holds the
@@ -63,12 +70,12 @@ def parse(doc) -> list[dict]:
             raise CommandError(f"[{n}].issuer: https://…")
         if entry["subject"].strip() in ("*", ""):
             raise CommandError(f"[{n}].subject: must name a subject, not match every token of the issuer")
-        if entry["scope"] == "gate" and entry.get("cluster"):
+        if entry["scope"] != "ingest" and entry.get("cluster"):
             raise CommandError(f"[{n}].cluster: ingest identities only")
         if entry["scope"] == "ingest" and not CLUSTER_NAME_RE.fullmatch(entry.get("cluster", "")):
             raise CommandError(f"[{n}].cluster: required for ingest, the one cluster it may write (a name, no wildcard)")
         if entry["scope"] == "ingest" and entry.get("may_record"):
-            raise CommandError(f"[{n}].may_record: gate identities only")
+            raise CommandError(f"[{n}].may_record: gate and policy identities only")
         if entry["name"] in names:
             raise CommandError(f"[{n}].name: {entry['name']!r} twice")
         names.add(entry["name"])
