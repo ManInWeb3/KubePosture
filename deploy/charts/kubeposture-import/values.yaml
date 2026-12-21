@@ -75,6 +75,15 @@ import:
   trivy: true
   kyverno: true
 
+# -- Learn which Helm chart each workload came from: list Argo CD
+# Applications and Flux HelmReleases / HelmRepositories / OCIRepositories
+# (read-only get/list in the ClusterRole) and ship their chart, repo and
+# revision fields in the inventory. Helm values never leave the cluster.
+# A cluster without these CRDs just sends none.
+learn:
+  # -- false: no RBAC rules, the importer runs with --no-learn-gitops.
+  gitops: true
+
 # -- Run the import once on install/upgrade, then follow the schedule.
 # Set to false to only run on the schedule.
 initialRun: true

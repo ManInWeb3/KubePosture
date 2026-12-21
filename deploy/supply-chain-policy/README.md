@@ -2,8 +2,8 @@
 
 What may run, and which findings are accepted. KubePosture reads this repository; nothing here is decided anywhere else.
 
-- `policy.yaml`: the gate's mode (`learning` or `enforce`), its overrides, and the limits per band.
-- `components/<name>.yaml`: one tool: `purpose`, `owner`, `charts`, `images`, its accepted findings (`decisions`), optionally `onboarding_until`.
+- `policy.yaml`: the gate's mode (`learning` or `enforce`), its overrides, the limits per band, and the quarantine `profiles`.
+- `components/<name>.yaml`: one tool: `purpose`, `owner`, `charts`, `images`, its accepted findings (`decisions`), optionally `onboarding_until`, `profile`, and `release` / `hold` entries for single digests.
 - `global.yaml` (optional): `decisions` that hold for every image.
 
 The format is in KubePosture's `core/policy_file.py`. `TODO` marks what a person has yet to write; it passes while `gate.mode` is `learning` and fails in `enforce`.

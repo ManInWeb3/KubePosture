@@ -21,22 +21,20 @@ Served by the `gate` component ([components.md](components.md)). Bearer: an OIDC
 | Call | Body / query | Answer |
 |---|---|---|
 | `GET /api/v1/gate/config` | | `config`, `hash`, `scorer_version` |
-| `POST /api/v1/gate/evaluate/` | `source`, `kind` (chart, image), `version`, `dry_run`, `break_glass`, `run_url`, `images[{repository, tag, digest, findings[{id, package, installed, fixed, purl, severity}], packages[{name, version, purl}]}]`, `workloads[{kind, name, images, pod_spec}]` | `verdict`, `release`, `blocking[]`, `closes[]`, `images[…findings with band, reasons, unit, blocking, decision, needs_renewal]`, `config_hash`, `scorer_version`. `closes[]` (the target environment's open units the release does not have) only for an identity with `may_record` |
+| `POST /api/v1/gate/evaluate/` | `source`, `kind` (chart, image), `version`, `dry_run`, `break_glass`, `run_url`, `images[{repository, tag, digest, findings[{id, package, installed, fixed, purl, severity}], packages[{name, version, purl}]}]`, `workloads[{kind, name, images, pod_spec}]` | `verdict`, `mode`, `policy_sha`, `component`, `quarantine{state, until, profile}`, `release`, `blocking[]` (enforce), `would_block[]`, `not_allowed[]`, `closes[]`, `images[…findings with band, reasons, unit, blocking, decision, needs_renewal]`, `config_hash`, `scorer_version`. `closes[]` (the target environment's open units the release does not have) only for an identity with `may_record` |
 | `POST /api/v1/gate/pushed/` | `source`, `version`, `state` (quarantine, tagged), `due_at` | `release`; 404 if never evaluated |
-| `GET /api/v1/gate/report/` | `name`, `version`, `env` | `markdown`: what promoting it closes there, what is new since it was mirrored |
+| `GET /api/v1/gate/report/` | `name`, `version`, `env` | `verdict` (allow, block, unknown), `mode`, `blocking[]`, `would_block[]`, `markdown`: what promoting it closes there, what is new since it was mirrored, what blocks |
+| `POST /api/v1/gate/check/` | `env`, `images[{repository, tag, digest}]`, `charts[{repo, name, version, digest}]` | `verdict`, `mode`, per item `state` (released, quarantined, held, unknown, unpinned, blocked), `until`, `blocking`, `not_allowed`. Records nothing |
 
 Limits: 200 images, 50 000 findings, 100 000 packages, 500 workloads, a body of `GATE_MAX_BODY_BYTES` (64 MiB). Input is strict: `severity` is one of critical, high, medium, low, info, unknown (absent: unknown); `dry_run` and `break_glass` are booleans; `run_url` is `https://`. Anything else is a 400, so a pipeline never gets an allow for input KubePosture read differently.
 
 ## Decisions
 
-A decision covers a vulnerability (all its aliases) in a package, on the repositories it names, across versions, until it expires. Decide in the UI (Gates → candidate), over the read API (`POST /api/v1/cve/decisions/`), or with the MCP tools ([cve-triage.md](cve-triage.md)).
+Decisions come from the supply-chain policy repository ([supply-chain-policy.md](supply-chain-policy.md)); KubePosture only reads them and proposes new ones. A decision covers a vulnerability (all its aliases) in a package, on the repositories it names (or its component's images), until its expiry day (UTC) ends.
 
 - Package: by purl when the decision and the finding both have one, else by name. Repositories: globs against the canonical name (above).
-- In force: the newest approved decision per unit and repository list, until its expiry day (UTC) ends. A renewal that waits for approval does not end the one before it.
-- Band: a decision made in KubePosture covers a finding up to the band it was made at. A finding that scores higher later (Out-of-band → Immediate) blocks again and shows `needs_renewal`. Imported decisions have no such limit.
-- Who: members of `decisions.roles`, on every path; a band with `approvers: 2` waits for a second member. A request that expired, or that a newer one for the same unit and repositories replaced, can no longer be approved.
-- `not_affected` on a deployed unit needs the evidence that makes its class not_affected ([cve-triage.md](cve-triage.md)); on a candidate, the reason.
-- `manage.py load_exceptions <file> [--since YYYY-MM-DD]` imports an exceptions file; entries already held are skipped. `--since` only marks the import as a break-glass period's. The export ([cve-triage.md](cve-triage.md)) leaves out decisions without a purl and lists them.
+- Band: an entry with `band` covers a finding up to that band; a finding that scores higher later blocks again and shows `needs_renewal`.
+- The rule also needs the source listed and applies a ratchet, a learning mode and a quarantine: [supply-chain-policy.md](supply-chain-policy.md#rule).
 
 ## After the gate
 
@@ -46,7 +44,7 @@ A decision covers a vulnerability (all its aliases) in a package, on the reposit
 
 ## Configuration
 
-Chart value `gates` (file `GATES_CONFIG_FILE`); shown read-only on the Gates page. Unknown keys are refused.
+Chart value `gates` (file `GATES_CONFIG_FILE`); shown read-only on the Gates page. Unknown keys are refused. The policy repo's `gate:` overrides `block_bands`, `oob_min_severity` and `ratchet` (default true). `decisions` is still accepted and unused since 0.7.0.
 
 ```yaml
 mirror:
@@ -54,10 +52,6 @@ mirror:
   block_bands: [immediate, out_of_band]
   oob_min_severity: ""            # e.g. high
   default_context: {exposed: false, sensitive: false, signals: []}
-decisions:
-  max_days: {immediate: 7, out_of_band: 30, not_affected: 90}   # empty: the class limits only
-  approvers: {immediate: 2}
-  roles: [SecEngineer, admin]
 sla: {immediate: 2d, out_of_band: 7d, scheduled: 30d, defer: 90d}
 promotion:
   default: default

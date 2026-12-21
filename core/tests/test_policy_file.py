@@ -99,9 +99,13 @@ def test_template_codeowners_and_readme():
 
 def test_empty_directory_is_learning_with_defaults(tmp_path):
     tree = pf.load_tree(tmp_path)
-    assert tree.policy == pf.Policy(mode="learning", gate={}, onboarding_max_days=30,
-                                    max_days=pf.DEFAULTS["decisions"]["max_days"],
-                                    approvals=pf.DEFAULTS["decisions"]["approvals"])
+    p = tree.policy
+    assert (p.mode, p.gate, p.onboarding_max_days, p.default_profile) == ("learning", {}, 30, "third-party")
+    assert (p.max_days, p.approvals) == (pf.DEFAULTS["decisions"]["max_days"], pf.DEFAULTS["decisions"]["approvals"])
+    assert p.profiles == {
+        "third-party": pf.Profile("third-party", 3, (), True, {}),
+        "internal": pf.Profile("internal", 0, (), True, {}),
+    }
     assert tree.decisions() == []
 
 
@@ -249,7 +253,7 @@ def test_image_forms_refused(tmp_path, image, pattern):
 
 
 @pytest.mark.parametrize("doc,pattern", [
-    (component(profile="internal"), r"unknown keys \['profile'\]"),
+    (component(flavour="internal"), r"unknown keys \['flavour'\]"),
     (component(purpose=None), "purpose: required"),
     (component(owner=""), "owner: required"),
     (component(purpose=["x"]), "purpose: a string"),

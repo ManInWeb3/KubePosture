@@ -77,8 +77,16 @@ jobs:
       # Modules this release adds or rewrites: at least 95 % of their lines run by their tests.
       - name: Coverage of new modules
         run: >-
-          pytest core/tests/test_policy_file.py -p no:cacheprovider -q
+          pytest core/tests/test_policy_file.py core/tests/test_policy_file_quarantine.py
+          core/tests/test_policy_repo.py core/tests/test_policy_sync.py core/tests/test_gate_policy.py
+          core/tests/test_learning.py core/tests/test_proposals.py core/tests/test_policy_pages.py
+          scripts/caller_tests -p no:cacheprovider -q
           --cov=core.policy_file --cov=core.management.commands.check_policy
+          --cov=core.policy_repo --cov=core.policy --cov=core.management.commands.sync_policy
+          --cov=core.cve.quarantine --cov=core.cve.check --cov=core.learning --cov=core.proposals
+          --cov=core.policy_pages --cov=core.management.commands.init_policy_repo
+          --cov=core.management.commands.propose_policy --cov=kp_evaluate --cov=kp_check
+          --cov=kp_client_common
           --cov-report=term-missing --cov-fail-under=95
       - uses: actions/upload-artifact@v4
         if: always()

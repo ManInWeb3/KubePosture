@@ -321,6 +321,17 @@ OIDC_ALLOW_HTTP = env.bool("OIDC_ALLOW_HTTP", default=False)
 # Public base URL of the web UI, for links in gate verdicts and reports.
 KUBEPOSTURE_PUBLIC_URL = env.str("KUBEPOSTURE_PUBLIC_URL", default="")
 
+# ── Supply-chain policy repository (docs/supply-chain-policy.md) ─
+# The repository holding the release rule (core.policy_file), e.g. https://github.com/<org>/supply-chain-policy.
+# Empty: no repository; the gate runs in learning mode and decisions made before 0.7.0 stay in force.
+POLICY_REPO_URL = env.str("POLICY_REPO_URL", default="")
+POLICY_REPO_REF = env.str("POLICY_REPO_REF", default="main")
+# A mounted Secret: `token` (a fine-grained token), or `app-id`, `installation-id` and `private-key` (a GitHub App).
+POLICY_REPO_CREDENTIALS_DIR = env.str("POLICY_REPO_CREDENTIALS_DIR", default="")
+# GitHub's API; another for GitHub Enterprise Server (https://<host>/api/v3).
+POLICY_REPO_API_URL = env.str("POLICY_REPO_API_URL", default="https://api.github.com")
+POLICY_REPO_HTTP_TIMEOUT = env.int("POLICY_REPO_HTTP_TIMEOUT", default=20)
+
 # ── Security (production) ───────────────────────────────────────
 
 if not DEBUG:

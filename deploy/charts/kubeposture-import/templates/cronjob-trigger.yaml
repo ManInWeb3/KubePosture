@@ -50,6 +50,9 @@ spec:
                 - {{ required "clusterName is required" .Values.clusterName }}
                 - --in-cluster
                 - --on-demand-only
+                {{- if not .Values.learn.gitops }}
+                - --no-learn-gitops
+                {{- end }}
               env:
                 {{- include "kubeposture-import.containerEnv" (dict "root" $ "cronjobName" (printf "%s-trigger" (include "kubeposture-import.fullname" .))) | nindent 16 }}
               securityContext:

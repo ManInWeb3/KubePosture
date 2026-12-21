@@ -260,17 +260,27 @@ def targets_from_units(keys: list[str]) -> list:
     ) for u in units]
 
 
-def decide(keys: list[str], status: str, expires: str, reason: str, *, dry_run: bool = True) -> dict:
-    """Decide deployed units as the MCP server's actor (CVE_ACTOR, a KubePosture user who may decide)."""
-    from core.cve import decisions as dec
+def draft(keys: list[str], status: str = "accepted", expires: str = "", reason: str = "") -> dict:
+    """Decision entries for deployed units, as YAML for the policy repository (docs/supply-chain-policy.md).
+    KubePosture records no decision: a person pastes them in a pull request."""
+    from datetime import date
 
+    from core import policy, proposals
+
+    if status not in ("accepted", "not_affected"):
+        raise InputError("status: accepted or not_affected (an upgrade needs no entry: upgrade)")
     try:
-        done = dec.decide(dec.resolve_actor(actor()), keys, status, expires, reason, dry_run=dry_run)
-    except dec.DecisionError as e:
-        raise InputError(str(e)) from None
-    out = {"status": status, "expires": done["expires"].isoformat()}
-    if dry_run:
-        return out | {"dry_run": True, "would_decide": [t.unit_key for t in done["targets"]],
-                      "needs_approval": [t.unit_key for t in done["targets"] if dec.required_approvers(t.band) >= 2]}
-    return out | {"decided": [d.unit_key for d in done["made"]],
-                  "needs_approval": [d.unit_key for d in done["made"] if d.needs_approval]}
+        until = date.fromisoformat(expires) if expires else None
+    except ValueError:
+        raise InputError("expires: YYYY-MM-DD") from None
+    state = policy.state()
+    limits = dict(state.max_days) if state and state.max_days else {}
+    entries = []
+    for t in targets_from_units(keys):
+        vuln, _, package = t.unit_key.partition("|")
+        f = proposals.Finding(vuln, t.purl, package, t.band, facts=[
+            f"{t.band} in {', '.join(t.images) or 'no image'}; class {t.vuln_class or '-'}"])
+        entries.append(proposals.entry_yaml(f, limits=limits, status=status, expires=until,
+                                            reason=reason.strip() or "TODO"))
+    return {"yaml": "decisions:\n" + "".join(entries), "units": len(entries),
+            "note": "Paste into the component file of these images in the policy repository, by pull request."}

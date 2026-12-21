@@ -113,6 +113,7 @@ class UnitDecision(models.Model):
         KUBEPOSTURE = "kubeposture", "Decided in KubePosture"
         IMPORT = "import", "Imported from an exceptions file"
         BREAK_GLASS = "break_glass", "Imported from a break-glass period"
+        GIT = "git", "From the supply-chain policy repository"
 
     unit_key = models.CharField(max_length=420, db_index=True)
     status = models.CharField(max_length=16, choices=Status.choices)
@@ -128,6 +129,8 @@ class UnitDecision(models.Model):
     needs_approval = models.BooleanField(default=False)
     approved_by = models.CharField(max_length=150, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
+    source_sha = models.CharField(max_length=64, blank=True, help_text="git: the policy commit it came from.")
+    source_path = models.CharField(max_length=256, blank=True, help_text="git: the file and entry, e.g. components/x.yaml: decisions[0].")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

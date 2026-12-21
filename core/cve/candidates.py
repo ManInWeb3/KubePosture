@@ -8,7 +8,6 @@ from django.db.models import Count, Q
 from core.cve import decisions
 from core.cve.decisions import DecisionError, Target
 from core.cve.gate import release_dict
-from core.cve.repos import repo_matches
 from core.models import CandidateFinding, CandidateRelease, UnitAnswer
 
 
@@ -48,7 +47,6 @@ def detail(release_id: int) -> dict | None:
             if f.decision is not None:
                 row["decision"] = {"id": f.decision.id, "status": f.decision.status,
                                    "expires": f.decision.expires.isoformat() if f.decision.expires else None}
-    waiting = pending_approvals(list(blocking))
     matcher = decisions.Matcher()
     for row in blocking.values():
         # A decision that covered it until it scored higher: say so, the person renews it at this band.
@@ -58,9 +56,6 @@ def detail(release_id: int) -> dict | None:
                                       for repo in row["images"]) if s), None)
         row["needs_renewal"] = None if stale is None else {"id": stale.id, "band": stale.band, "status": stale.status}
         del row["_ids"]
-        # Only a decision that would cover this candidate's repositories.
-        row["pending_approval"] = next((p for p in waiting if p["unit"] == row["unit"] and any(
-            repo_matches(p["images"], repo) for repo in row["images"])), None)
     return release_dict(r) | {
         "name": r.name, "kind": r.kind, "identity": r.identity, "run_url": r.run_url,
         "config_hash": r.config_hash, "scorer_version": r.scorer_version,
@@ -98,11 +93,30 @@ def blocking_keys(release_id: int) -> list[str]:
                       .values_list("unit_key", flat=True)))
 
 
-def pending_approvals(keys: list[str] | None = None) -> list[dict]:
-    """Decisions waiting for a second approver (core.cve.decisions.pending), oldest first."""
-    return [{"id": d.id, "unit": d.unit_key, "status": d.status, "expires": d.expires.isoformat(),
-             "by": d.decided_by, "band": d.band, "images": d.images}
-            for d in sorted(decisions.pending(keys), key=lambda d: (d.created_at, d.id))]
+def draft(release_id: int, keys: list[str] | None = None, *, status: str = "accepted", expires: str = "",
+          reason: str = "") -> dict:
+    """Decision entries for a candidate's units (default: its blocking ones) as YAML for the policy repository."""
+    from datetime import date as _date
+
+    from core import policy, proposals
+
+    if status not in ("accepted", "not_affected"):
+        raise ValueError("status: accepted or not_affected")
+    try:
+        until = _date.fromisoformat(expires) if expires else None
+    except ValueError:
+        raise ValueError("expires: YYYY-MM-DD") from None
+    targets = targets_from_release(release_id, list(keys or blocking_keys(release_id)))
+    state = policy.state()
+    limits = dict(state.max_days) if state and state.max_days else {}
+    entries = []
+    for t in targets:
+        vuln, _, package = t.unit_key.partition("|")
+        f = proposals.Finding(vuln, t.purl, package, t.band, facts=[f"{t.band} in {', '.join(t.images)}"])
+        entries.append(proposals.entry_yaml(f, limits=limits, status=status, expires=until,
+                                            reason=reason.strip() or "TODO"))
+    return {"release_id": release_id, "units": len(entries), "yaml": "decisions:\n" + "".join(entries),
+            "note": "Paste into the release's component file in the policy repository, by pull request."}
 
 
 def draft_stats() -> dict:

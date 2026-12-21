@@ -20,6 +20,10 @@ policy.yaml:
     decisions:
       max_days: {immediate: 14, out_of_band: 30, scheduled: 90, defer: 180}
       approvals: {immediate: 2, out_of_band: 1, scheduled: 1, defer: 1}
+    default_profile: third-party
+    profiles:                      # quarantine: how long a new digest waits after KubePosture first saw it
+      third-party: {cooldown_days: 3, allowed_in: [], require_digest: true}
+      internal: {cooldown_days: 0, gate: {block_bands: [immediate]}}   # gate: overrides for its components
 
 A component file:
 
@@ -39,6 +43,11 @@ A component file:
         owner: security
         ticket: SEC-12                          # optional
         # not_affected only: justification (a VEX justification) and evidence
+    profile: third-party           # optional: default_profile
+    release:                       # optional: out of quarantine before its cooldown ends
+      - {digest: "sha256:…", reason: built by our CI from a reviewed tag, owner: platform}
+    hold:                          # optional: kept in quarantine past its cooldown, until a date
+      - {digest: "sha256:…", until: 2027-01-10, reason: upstream account compromised, owner: security}
 
 `TODO` stands for what a person has yet to write (the files kP learns and proposes
 carry it); it passes while `gate.mode` is learning and fails in enforce.
@@ -75,7 +84,15 @@ DEFAULTS: dict = {
         "max_days": {"immediate": 14, "out_of_band": 30, "scheduled": 90, "defer": 180},
         "approvals": {"immediate": 2, "out_of_band": 1, "scheduled": 1, "defer": 1},
     },
+    "default_profile": "third-party",
+    "profiles": {
+        "third-party": {"cooldown_days": 3, "allowed_in": [], "require_digest": True},
+        "internal": {"cooldown_days": 0, "allowed_in": [], "require_digest": True},
+    },
 }
+ENVIRONMENTS = ("prod", "staging", "dev")
+PROFILE_KEYS = ("cooldown_days", "allowed_in", "require_digest", "gate")
+MAX_COOLDOWN_DAYS = 90
 # The gate keys policy.yaml may set; all but mode override the chart's gates.mirror.
 GATE_KEYS = ("mode", "block_bands", "oob_min_severity", "ratchet")
 MAX_DAYS_LIMIT = 365
@@ -84,7 +101,9 @@ MIN_REASON = 20
 MAX_FILE_BYTES = 1024 * 1024
 MAX_FILES = 2000
 
-COMPONENT_KEYS = ("purpose", "owner", "charts", "images", "onboarding_until", "decisions")
+COMPONENT_KEYS = ("purpose", "owner", "charts", "images", "onboarding_until", "profile", "decisions", "release", "hold")
+RELEASE_KEYS = ("digest", "reason", "owner")
+HOLD_KEYS = ("digest", "until", "reason", "owner")
 DECISION_KEYS = ("id", "package", "purl", "images", "status", "band", "expires", "reason", "owner",
                  "ticket", "justification", "evidence")
 
@@ -92,6 +111,7 @@ _TODO = re.compile(r"\bTODO\b")
 _COMPONENT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 _VULN_ID = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{2,63}$")
 _SCHEMES = ("https://", "http://", "oci://")
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class PolicyFileError(ValueError):
@@ -134,6 +154,22 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Entry:
+    """A `release` (out of quarantine early) or `hold` (kept in it until `until`) of one digest."""
+    kind: str           # release | hold
+    path: str
+    index: int
+    digest: str
+    reason: str
+    owner: str
+    until: date | None = None
+
+    @property
+    def where(self) -> str:
+        return f"{self.path}: {self.kind}[{self.index}]"
+
+
+@dataclass(frozen=True)
 class Component:
     name: str
     path: str
@@ -143,6 +179,18 @@ class Component:
     images: tuple[str, ...]
     onboarding_until: date | None
     decisions: tuple[Decision, ...]
+    profile: str = ""                   # empty: the policy's default_profile
+    releases: tuple[Entry, ...] = ()
+    holds: tuple[Entry, ...] = ()
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    cooldown_days: int
+    allowed_in: tuple[str, ...]          # environments where a quarantined digest may still be deployed
+    require_digest: bool                 # a reference without @sha256: is `unpinned`
+    gate: dict                           # overrides of the gate keys for its components
 
 
 @dataclass(frozen=True)
@@ -152,6 +200,8 @@ class Policy:
     onboarding_max_days: int
     max_days: dict      # band (or not_affected) -> days
     approvals: dict     # band -> approvals
+    profiles: dict = field(default_factory=dict)    # name -> Profile
+    default_profile: str = "third-party"
 
 
 @dataclass(frozen=True)
@@ -326,7 +376,6 @@ def _policy(doc: dict | None, problems: list[str]) -> Policy:
     _unknown(doc, DEFAULTS, rel, problems)
     cfg = copy.deepcopy(DEFAULTS)
     gate = _get(doc, "gate", {})
-    overrides: dict = {}
     if not isinstance(gate, dict):
         problems.append(f"{rel}: gate: a mapping")
         gate = {}
@@ -335,23 +384,7 @@ def _policy(doc: dict | None, problems: list[str]) -> Policy:
     if mode not in MODES:
         problems.append(f"{rel}: gate.mode: one of {list(MODES)}")
         mode = "learning"
-    if "block_bands" in gate:
-        bands = gate["block_bands"]
-        if not isinstance(bands, list) or any(b not in BANDS for b in bands):
-            problems.append(f"{rel}: gate.block_bands: a list of {list(BANDS)}")
-        else:
-            overrides["block_bands"] = list(bands)
-    if "oob_min_severity" in gate:
-        sev = gate["oob_min_severity"]
-        if sev not in ("", *SEVERITIES):
-            problems.append(f"{rel}: gate.oob_min_severity: one of {list(SEVERITIES)}, or empty")
-        else:
-            overrides["oob_min_severity"] = sev
-    if "ratchet" in gate:
-        if not isinstance(gate["ratchet"], bool):
-            problems.append(f"{rel}: gate.ratchet: true or false")
-        else:
-            overrides["ratchet"] = gate["ratchet"]
+    overrides = _gate_overrides(gate, f"{rel}: gate", problems)
 
     onboarding = _get(doc, "onboarding", {})
     if not isinstance(onboarding, dict):
@@ -382,8 +415,76 @@ def _policy(doc: dict | None, problems: list[str]) -> Policy:
                 problems.append(f"{rel}: decisions.{key}.{k}: 1 to {top}")
             else:
                 cfg["decisions"][key][k] = v
+    profiles = _profiles(doc, rel, problems)
+    default_profile = _get(doc, "default_profile", DEFAULTS["default_profile"])
+    if not isinstance(default_profile, str) or default_profile not in profiles:
+        problems.append(f"{rel}: default_profile: one of profiles {sorted(profiles)}")
+        default_profile = next(iter(sorted(profiles)), DEFAULTS["default_profile"])
     return Policy(mode=mode, gate=overrides, onboarding_max_days=cfg["onboarding"]["max_days"],
-                  max_days=cfg["decisions"]["max_days"], approvals=cfg["decisions"]["approvals"])
+                  max_days=cfg["decisions"]["max_days"], approvals=cfg["decisions"]["approvals"],
+                  profiles=profiles, default_profile=default_profile)
+
+
+def _gate_overrides(gate: dict, where: str, problems: list[str]) -> dict:
+    """The keys that override the chart's gates.mirror: block_bands, oob_min_severity, ratchet."""
+    overrides: dict = {}
+    if "block_bands" in gate:
+        bands = gate["block_bands"]
+        if not isinstance(bands, list) or any(b not in BANDS for b in bands):
+            problems.append(f"{where}.block_bands: a list of {list(BANDS)}")
+        else:
+            overrides["block_bands"] = list(bands)
+    if "oob_min_severity" in gate:
+        sev = gate["oob_min_severity"]
+        if sev not in ("", *SEVERITIES):
+            problems.append(f"{where}.oob_min_severity: one of {list(SEVERITIES)}, or empty")
+        else:
+            overrides["oob_min_severity"] = sev
+    if "ratchet" in gate:
+        if not isinstance(gate["ratchet"], bool):
+            problems.append(f"{where}.ratchet: true or false")
+        else:
+            overrides["ratchet"] = gate["ratchet"]
+    return overrides
+
+
+def _profiles(doc: dict, rel: str, problems: list[str]) -> dict:
+    raw = _get(doc, "profiles", None)
+    if raw is None:
+        raw = DEFAULTS["profiles"]
+    if not isinstance(raw, dict) or not raw:
+        problems.append(f"{rel}: profiles: a mapping of name to {{cooldown_days, allowed_in, require_digest, gate}}")
+        raw = DEFAULTS["profiles"]
+    out = {}
+    for name, p in raw.items():
+        where = f"{rel}: profiles.{name}"
+        if not isinstance(name, str) or not _COMPONENT_NAME.match(name):
+            problems.append(f"{where}: a name is lowercase letters, digits, '.', '_' or '-'")
+            continue
+        if not isinstance(p, dict):
+            problems.append(f"{where}: a mapping")
+            continue
+        _unknown(p, PROFILE_KEYS, where, problems)
+        days = p.get("cooldown_days", 0)
+        if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= MAX_COOLDOWN_DAYS:
+            problems.append(f"{where}.cooldown_days: 0 to {MAX_COOLDOWN_DAYS}")
+            days = 0
+        allowed = _get(p, "allowed_in", [])
+        if not isinstance(allowed, list) or any(e not in ENVIRONMENTS for e in allowed):
+            problems.append(f"{where}.allowed_in: a list of {list(ENVIRONMENTS)}")
+            allowed = []
+        pin = p.get("require_digest", True)
+        if not isinstance(pin, bool):
+            problems.append(f"{where}.require_digest: true or false")
+            pin = True
+        gate = _get(p, "gate", {})
+        if not isinstance(gate, dict):
+            problems.append(f"{where}.gate: a mapping")
+            gate = {}
+        _unknown(gate, GATE_KEYS[1:], f"{where}.gate", problems)
+        out[name] = Profile(name=name, cooldown_days=days, allowed_in=tuple(allowed), require_digest=pin,
+                            gate=_gate_overrides(gate, f"{where}.gate", problems))
+    return out
 
 
 def _decision(e, rel: str, n: int, problems: list[str]) -> Decision | None:
@@ -467,7 +568,30 @@ def _component(name: str, rel: str, doc: dict, problems: list[str]) -> Component
         charts=tuple(charts), images=tuple(images),
         onboarding_until=_date(doc.get("onboarding_until"), f"{rel}: onboarding_until", problems, required=False),
         decisions=_decisions(doc, rel, problems),
+        profile=_text(doc.get("profile"), f"{rel}: profile", problems, required=False),
+        releases=_entries(doc, "release", rel, problems),
+        holds=_entries(doc, "hold", rel, problems),
     )
+
+
+def _entries(doc: dict, kind: str, rel: str, problems: list[str]) -> tuple[Entry, ...]:
+    out = []
+    for n, e in enumerate(_list(doc.get(kind), f"{rel}: {kind}", problems)):
+        where = f"{rel}: {kind}[{n}]"
+        if not isinstance(e, dict):
+            problems.append(f"{where}: a mapping")
+            continue
+        before = len(problems)
+        _unknown(e, HOLD_KEYS if kind == "hold" else RELEASE_KEYS, where, problems)
+        digest = _text(e.get("digest"), f"{where}.digest", problems)
+        if digest and not _DIGEST.match(digest):
+            problems.append(f"{where}.digest: sha256: and 64 lowercase hex digits")
+        reason = _text(e.get("reason"), f"{where}.reason", problems)
+        owner = _text(e.get("owner"), f"{where}.owner", problems, required=kind == "release")
+        until = _date(e.get("until"), f"{where}.until", problems) if kind == "hold" else None
+        if len(problems) == before:
+            out.append(Entry(kind=kind, path=rel, index=n, digest=digest, reason=reason, owner=owner, until=until))
+    return tuple(out)
 
 
 def load_tree(root: str | Path) -> PolicyTree:
@@ -520,6 +644,15 @@ def load_tree(root: str | Path) -> PolicyTree:
             problems.append(f"{d.where}: the same finding, package and images as {seen[d.key]}")
         else:
             seen[d.key] = d.where
+    entries: dict[tuple, str] = {}
+    for c in tree.components:
+        if c.profile and c.profile not in policy.profiles:
+            problems.append(f"{c.path}: profile: {c.profile!r} is not one of policy.yaml's profiles {sorted(policy.profiles)}")
+        for e in (*c.releases, *c.holds):
+            if (e.kind, e.digest) in entries:
+                problems.append(f"{e.where}: {e.digest} is also in {entries[(e.kind, e.digest)]}")
+            else:
+                entries[(e.kind, e.digest)] = e.where
     owners: dict[tuple, str] = {}
     for c in tree.components:
         for kind, patterns in (("charts", c.charts), ("images", c.images)):
@@ -550,6 +683,7 @@ def limits(tree: PolicyTree, base: PolicyTree | None = None) -> Policy:
         onboarding_max_days=min(p.onboarding_max_days, b.onboarding_max_days),
         max_days={k: min(v, b.max_days.get(k, v)) for k, v in p.max_days.items()},
         approvals={k: max(v, b.approvals.get(k, v)) for k, v in p.approvals.items()},
+        profiles=p.profiles, default_profile=p.default_profile,
     )
 
 
@@ -592,6 +726,13 @@ def check(tree: PolicyTree, *, today: date, base: PolicyTree | None = None, appr
                                      f"({today + timedelta(days=policy.onboarding_max_days)})")
             elif c.onboarding_until < today:
                 report.warnings.append(f"{c.path}: onboarding_until {c.onboarding_until} has passed; remove it")
+        for e in (*c.releases, *c.holds):
+            todo(f"{e.where}.reason", e.reason)
+            todo(f"{e.where}.owner", e.owner)
+            if not _TODO.search(e.reason) and len(e.reason) < MIN_REASON:
+                report.errors.append(f"{e.where}.reason: at least {MIN_REASON} characters, in words a reviewer understands")
+            if e.until and e.until < today:
+                report.warnings.append(f"{e.where}: ended {e.until}; remove it")
 
     for d in tree.decisions():
         todo(f"{d.where}.reason", d.reason)

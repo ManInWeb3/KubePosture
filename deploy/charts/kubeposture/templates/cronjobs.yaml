@@ -1,5 +1,5 @@
 {{- range $name, $job := .Values.cronJobs }}
-{{- if $job.enabled }}
+{{- if and $job.enabled (or (not $job.needsPolicyRepo) $.Values.supplyChainPolicy.repo) }}
 ---
 apiVersion: batch/v1
 kind: CronJob

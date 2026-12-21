@@ -97,6 +97,8 @@ Takes a dict: (dict "root" $ "cronjobName" "<name or empty>")
   value: /var/run/secrets/kubeposture/token
 - name: KUBEPOSTURE_RELEVANCE_FILTER
   value: {{ $root.Values.relevanceFilter | quote }}
+- name: KUBEPOSTURE_LEARN_GITOPS
+  value: {{ $root.Values.learn.gitops | quote }}
 - name: KUBEPOSTURE_COVERAGE_MIN_RATIO
   value: {{ $root.Values.coverage.minRatio | quote }}
 - name: KUBEPOSTURE_UPLOAD_DEADLINE_SECONDS

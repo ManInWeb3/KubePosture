@@ -8,6 +8,7 @@ with its hash. Never edited in the UI: a change is a change to the file.
       target: prod                      # environment findings are scored in
       block_bands: [immediate, out_of_band]
       oob_min_severity: ""              # e.g. high: a medium Out-of-band does not block
+      ratchet: true                     # only findings new to the target environment block
       default_context: {exposed: false, sensitive: false, signals: []}
     decisions:
       max_days: {immediate: 7, out_of_band: 30, not_affected: 90}   # default {}: the class limits only
@@ -40,6 +41,7 @@ DEFAULTS: dict = {
         "target": Environment.PROD.value,
         "block_bands": [PriorityBand.IMMEDIATE.value, PriorityBand.OUT_OF_BAND.value],
         "oob_min_severity": "",
+        "ratchet": True,
         "default_context": {"exposed": False, "sensitive": False, "signals": []},
     },
     # No caps beyond the class limits (core.cve.classify) and one person, unless configured.
@@ -199,8 +201,15 @@ def promotion_path(repository: str) -> list[dict]:
     return [{"env": s["env"], "soak": parse_duration(s["soak"]) if s.get("soak") else None} for s in steps]
 
 
-def blocks(band: str, severity: str) -> bool:
+def mirror(overrides: dict | None = None) -> dict:
+    """`mirror`, with the policy repository's gate keys (core.policy.Rules.gate_overrides) over the chart's."""
     m = config()["mirror"]
+    keys = {k: v for k, v in (overrides or {}).items() if k in ("block_bands", "oob_min_severity", "ratchet")}
+    return {**m, **keys} if keys else m
+
+
+def blocks(band: str, severity: str, m: dict | None = None) -> bool:
+    m = m if m is not None else config()["mirror"]
     if band not in m["block_bands"]:
         return False
     if band == PriorityBand.OUT_OF_BAND.value and m["oob_min_severity"]:

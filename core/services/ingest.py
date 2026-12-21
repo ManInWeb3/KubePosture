@@ -145,6 +145,16 @@ def _process_inventory(item: IngestQueue) -> dict:
         },
     )
     counters = inventory_parser.persist(staging, mark_started_at=started_at)
+    # Learning never fails an import: what it misses, the next import brings. Its own savepoint,
+    # so an error in it does not abort the import's transaction.
+    try:
+        from core.learning import learn_import
+
+        with transaction.atomic():
+            counters["learned"] = learn_import(cluster, list(staging.workloads.values()), staging.gitops,
+                                                  since=started_at)
+    except Exception:  # noqa: BLE001
+        log.exception("ingest.inventory.learning_failed", extra={"cluster": cluster.name})
     return counters
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from ..kinds import CRD_SOURCES
+from ..kinds import CRD_SOURCES, GITOPS_SOURCES
 
 K8S_TIMEOUT: tuple[int, int] = (10, 60)
 
@@ -34,7 +34,7 @@ def _to_dict(obj) -> dict:
     return ApiClient().sanitize_for_serialization(obj)
 
 
-def collect_from_kube_api(client_module) -> dict:
+def collect_from_kube_api(client_module, *, learn_gitops: bool = True) -> dict:
     """Return `{kind: [items]}` from a live cluster.
 
     Typed (inventory) lists use `_request_timeout=K8S_TIMEOUT`; any
@@ -42,7 +42,8 @@ def collect_from_kube_api(client_module) -> dict:
     docstring). CRD lists that 404 (operator not installed) are OMITTED
     from the result and other CRD errors yield `[]` — see
     sources/__init__.py for why an empty scan list is the right signal
-    for a scanner outage.
+    for a scanner outage. GitOps CRDs (`learn_gitops`, see
+    `_list_gitops`) are not listed at all when it is False.
     """
     out: dict[str, list[dict]] = {}
     core = client_module.CoreV1Api()
@@ -96,6 +97,12 @@ def collect_from_kube_api(client_module) -> dict:
         if items is not None:
             out[kind] = items
 
+    if learn_gitops:
+        for group, versions, plural, kind in GITOPS_SOURCES:
+            items = _list_gitops(client_module, custom, group, versions, plural, kind)
+            if items is not None:
+                out[kind] = items
+
     try:
         ver = client_module.VersionApi().get_code(_request_timeout=K8S_TIMEOUT)
         out["__version__"] = {"git_version": ver.git_version}
@@ -127,6 +134,39 @@ def _list_crd(client_module, custom, group: str, version: str, plural: str, kind
             it.setdefault("apiVersion", f"{group}/{version}")
             it.setdefault("kind", kind)
     return items
+
+
+def _list_gitops(client_module, custom, group: str, versions: tuple[str, ...], plural: str,
+                 kind: str) -> list[dict] | None:
+    """GitOps CRDs are optional: try each served version in order; `None`
+    (kind left out, one INFO line) when no version is installed (404 on
+    all) or the ServiceAccount may not list it (403 — `learn.gitops`
+    RBAC not granted). Other errors behave like `_list_crd`."""
+    for version in versions:
+        try:
+            resp = custom.list_cluster_custom_object(
+                group=group, version=version, plural=plural,
+                _request_timeout=K8S_TIMEOUT,
+            )
+        except client_module.ApiException as e:
+            if e.status == 404:
+                continue
+            if e.status == 403:
+                print(f"  INFO: gitops {plural}.{group}: forbidden (403), skipping")
+                return None
+            print(f"  WARN: list {plural}: {e.reason}", file=sys.stderr)
+            return []
+        except Exception as e:  # pragma: no cover
+            print(f"  WARN: list {plural}: {e}", file=sys.stderr)
+            return []
+        items = resp.get("items") or []
+        for it in items:
+            if isinstance(it, dict):
+                it.setdefault("apiVersion", f"{group}/{version}")
+                it.setdefault("kind", kind)
+        return items
+    print(f"  INFO: gitops {plural}.{group}: not installed (404), skipping")
+    return None
 
 
 def cleanup_failed_sibling_jobs(client_module, *, namespace: str, cronjob_name: str) -> None:

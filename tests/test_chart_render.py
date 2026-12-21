@@ -179,3 +179,58 @@ def test_no_access_value_means_no_access_file():
 def test_the_schema_refuses_an_unknown_role_or_key(bad):
     with pytest.raises(subprocess.CalledProcessError):
         _render(bad)
+
+
+# ── Supply-chain policy repository (docs/supply-chain-policy.md) ──
+
+
+REPO = "supplyChainPolicy.repo=https://github.com/example/supply-chain-policy"
+
+
+def _pods(objs):
+    return [(name, d["spec"]["template"]["spec"] if kind != "CronJob" else d["spec"]["jobTemplate"]["spec"]["template"]["spec"])
+            for (kind, name), d in objs.items() if kind in ("Deployment", "Job", "CronJob")]
+
+
+def test_no_policy_repository_renders_no_policy_jobs_or_env():
+    objs = _render()
+    names = {name for kind, name in objs if kind == "CronJob"}
+    assert not {"ci-kubeposture-sync-policy", "ci-kubeposture-propose-policy"} & names
+    for _, spec in _pods(objs):
+        for c in spec["containers"]:
+            assert not [e for e in c["env"] if e["name"].startswith("POLICY_REPO")]
+
+
+def test_policy_repository_reaches_every_pod_with_its_secret():
+    objs = _render(REPO, "supplyChainPolicy.existingSecret=kp-policy", "supplyChainPolicy.ref=release",
+                   "cronJobs.proposePolicy.enabled=true")
+    sync = objs[("CronJob", "ci-kubeposture-sync-policy")]
+    assert sync["spec"]["schedule"] == "*/5 * * * *"
+    assert sync["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][-1] == "sync_policy"
+    assert ("CronJob", "ci-kubeposture-propose-policy") in objs
+    for name, spec in _pods(objs):
+        vol = next(v for v in spec["volumes"] if v["name"] == "policy-repo")
+        assert vol["secret"] == {"secretName": "kp-policy", "defaultMode": 0o440, "optional": True}, name  # never blocks a pod
+        for c in spec["containers"]:
+            env = {e["name"]: e.get("value") for e in c["env"]}
+            assert env["POLICY_REPO_URL"] == "https://github.com/example/supply-chain-policy", name
+            assert (env["POLICY_REPO_REF"], env["POLICY_REPO_API_URL"]) == ("release", "https://api.github.com")
+            assert env["POLICY_REPO_CREDENTIALS_DIR"] == "/etc/kubeposture/policy-repo"
+            assert {"name": "policy-repo", "mountPath": "/etc/kubeposture/policy-repo", "readOnly": True} in c["volumeMounts"]
+
+
+def test_policy_repository_without_a_secret_reads_nothing_mounted():
+    objs = _render(REPO)
+    assert ("CronJob", "ci-kubeposture-propose-policy") not in objs      # off by default
+    for _, spec in _pods(objs):
+        assert not [v for v in spec["volumes"] if v["name"] == "policy-repo"]
+        for c in spec["containers"]:
+            assert "POLICY_REPO_CREDENTIALS_DIR" not in {e["name"] for e in c["env"]}
+
+
+@pytest.mark.parametrize("bad", ["supplyChainPolicy.repo=git@github.com:o/r.git", "supplyChainPolicy.repo=https://u:p@github.com/o/r",
+                                 "supplyChainPolicy.apiUrl=http://api", "supplyChainPolicy.branch=x",
+                                 "cronJobs.syncPolicy.needsPolicyRepo=yes"])
+def test_the_schema_refuses_a_bad_policy_value(bad):
+    with pytest.raises(subprocess.CalledProcessError):
+        _render(bad)

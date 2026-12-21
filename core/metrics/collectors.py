@@ -240,6 +240,33 @@ def _gate_break_glass():
     return 1.0 if CandidateRelease.objects.filter(break_glass=True, evaluated_at__gte=since).exists() else 0.0
 
 
+def _gate_learning():
+    from core import policy
+
+    return 0.0 if policy.mode() == "enforce" else 1.0
+
+
+def _policy_sync_age_seconds():
+    """Seconds since the last sync that applied a commit; -1 when none ever did."""
+    from core import policy
+
+    row = policy.state()
+    return (timezone.now() - row.synced_at).total_seconds() if row and row.synced_at else -1.0
+
+
+def _policy_sync_failing():
+    from core import policy
+
+    row = policy.state()
+    return 1.0 if row and row.error else 0.0
+
+
+def _quarantine_running():
+    from core.policy_pages import running_counts
+
+    return sorted(running_counts().items())
+
+
 _METRIC_DESCRIPTORS = (
     ("kubeposture_findings_open",
      "Open findings (excludes accepted / false-positive overlays).",
@@ -292,6 +319,21 @@ _METRIC_DESCRIPTORS = (
     ("kubeposture_gate_break_glass",
      "1 when a release evaluated in the last 26 h came through break-glass.",
      []),
+    ("kubeposture_gate_learning",
+     "1 while the gate is in learning mode (nothing blocks), 0 in enforce.",
+     []),
+    ("kubeposture_policy_sync_age_seconds",
+     "Seconds since the policy repository was last applied (-1: never).",
+     []),
+    ("kubeposture_policy_sync_failing",
+     "1 when the last policy sync kept the previous state because the repository failed.",
+     []),
+    ("kubeposture_quarantine_running_unreleased",
+     "Workloads running a quarantined or held digest outside its profile's allowed_in, per cluster.",
+     ["cluster"]),
+    ("kubeposture_quarantine_running_by_tag",
+     "Workloads whose image reference has no digest, per cluster.",
+     ["cluster"]),
 )
 
 
@@ -441,6 +483,28 @@ class KubePostureCollector:
 
         g = _family("kubeposture_gate_break_glass")
         g.add_metric([], cached("gate_break_glass", _gate_break_glass, ttl=queue_ttl_seconds()))
+        yield g
+
+        g = _family("kubeposture_gate_learning")
+        g.add_metric([], cached("gate_learning", _gate_learning, ttl=queue_ttl_seconds()))
+        yield g
+
+        g = _family("kubeposture_policy_sync_age_seconds")
+        g.add_metric([], cached("policy_sync_age", _policy_sync_age_seconds, ttl=queue_ttl_seconds()))
+        yield g
+
+        g = _family("kubeposture_policy_sync_failing")
+        g.add_metric([], cached("policy_sync_failing", _policy_sync_failing, ttl=queue_ttl_seconds()))
+        yield g
+
+        running = cached("quarantine_running", _quarantine_running, ttl=cve_ttl_seconds())
+        g = _family("kubeposture_quarantine_running_unreleased")
+        for cluster, n in running:
+            g.add_metric([cluster], n["unreleased"])
+        yield g
+        g = _family("kubeposture_quarantine_running_by_tag")
+        for cluster, n in running:
+            g.add_metric([cluster], n["by_tag"])
         yield g
 
 

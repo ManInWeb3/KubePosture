@@ -89,9 +89,9 @@ The callers always see `apply_score(finding)` (ingest, in-memory) or
 editable core is `score(finding)` — that's the function to edit when
 tuning the formula.
 
-## Decision tree (v1 reference)
+## Decision tree (v2 reference)
 
-**v1 starter thresholds — "good enough, adjust later."** The table
+**v2 (0.7.0): `allowPrivilegeEscalation` alone no longer escalates; it needs exposure.** v1 starter thresholds — "good enough, adjust later." The table
 below is a ship-it default. It lives in `core/urgency.py` and is the
 artefact to tweak. Don't over-tune at the start — after the first
 month of real production traffic, review the band distribution
@@ -153,7 +153,10 @@ def score(finding: Finding) -> PriorityResult:
     signal_ids          = {s.signal_id for s in w.signals.all()}
     has_host_escape     = bool(signal_ids & HOST_ESCAPE_SIGNALS)      # from core/signals.py
     has_rbac_elevation  = bool(signal_ids & RBAC_ELEVATION_SIGNALS)
-    has_priv_escalation = bool(signal_ids & PRIV_ESCALATION_SIGNALS)
+    # allowPrivilegeEscalation (unset = the Kubernetes default) counts only
+    # with exposure; risky capabilities count alone (urgency-v2).
+    has_priv_escalation = bool((signal_ids & PRIV_ESCALATION_SIGNALS) - ALLOW_PRIV_ESC_SIGNALS) \
+        or (is_exposed and bool(signal_ids & ALLOW_PRIV_ESC_SIGNALS))
     has_escalation      = has_host_escape or has_rbac_elevation or has_priv_escalation
 
     if finding.severity in {"critical", "high"} and epss >= 0.9 \

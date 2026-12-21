@@ -115,6 +115,20 @@ Common environment variables shared across web, worker, cronjobs.
 - name: ACCESS_CONFIG_FILE
   value: /etc/kubeposture/access/access.yaml
 {{- end }}
+{{- with .Values.supplyChainPolicy }}
+{{- if .repo }}
+- name: POLICY_REPO_URL
+  value: {{ .repo | quote }}
+- name: POLICY_REPO_REF
+  value: {{ .ref | quote }}
+- name: POLICY_REPO_API_URL
+  value: {{ .apiUrl | quote }}
+{{- if .existingSecret }}
+- name: POLICY_REPO_CREDENTIALS_DIR
+  value: /etc/kubeposture/policy-repo
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $key, $value := .Values.app.env }}
 - name: {{ $key }}
   value: {{ $value | quote }}
@@ -164,6 +178,11 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
   mountPath: /etc/kubeposture/access
   readOnly: true
 {{- end }}
+{{- if and .Values.supplyChainPolicy.repo .Values.supplyChainPolicy.existingSecret }}
+- name: policy-repo
+  mountPath: /etc/kubeposture/policy-repo
+  readOnly: true
+{{- end }}
 {{- end }}
 
 {{- define "kubeposture.volumes" -}}
@@ -189,6 +208,15 @@ bundle (libpq reads it via PGSSLROOTCERT) when db.caSecret.name is set.
 - name: access
   configMap:
     name: {{ include "kubeposture.fullname" . }}-access
+{{- end }}
+{{- if and .Values.supplyChainPolicy.repo .Values.supplyChainPolicy.existingSecret }}
+# The policy repository's credentials as files (core.policy_repo.load_credentials), read at each call.
+# optional: a missing Secret fails only the calls that need it (sync, propose), never a pod's start.
+- name: policy-repo
+  secret:
+    secretName: {{ .Values.supplyChainPolicy.existingSecret }}
+    defaultMode: 0440    # group-readable: pods run as a non-root user in fsGroup
+    optional: true
 {{- end }}
 {{- end }}
 

@@ -9,6 +9,14 @@ INVENTORY_ITEM_KINDS: frozenset[str] = frozenset({
     "Job", "ReplicaSet", "Pod", "Service", "Ingress", "NetworkPolicy",
 })
 
+# GitOps objects shipped as extra inventory items (`learn.gitops`): they
+# say which Helm chart / repository each workload came from. Trimmed to an
+# allow-list by trim.trim_gitops (Helm values never leave the cluster) and
+# never relevance-filtered.
+GITOPS_ITEM_KINDS: frozenset[str] = frozenset({
+    "Application", "HelmRelease", "HelmRepository", "OCIRepository",
+})
+
 # (CRD kind as kubectl reports it, envelope kind the server dispatches on).
 # This is also the upload order after the inventory bundle; SbomReport is
 # last because it is by far the largest.
@@ -56,6 +64,16 @@ CRD_SOURCES: tuple[tuple[str, str, str, str, bool], ...] = (
     ("wgpolicyk8s.io", "v1alpha2", "clusterpolicyreports", "ClusterPolicyReport", True),
 )
 
+# GitOps CRDs to list live: (group, versions to try in order, plural, kind).
+# A 404 on one version falls through to the next (older Flux installs);
+# 404 on all, or a 403, leaves the kind out (see sources/kube.py).
+GITOPS_SOURCES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
+    ("argoproj.io", ("v1alpha1",), "applications", "Application"),
+    ("helm.toolkit.fluxcd.io", ("v2", "v2beta2", "v2beta1"), "helmreleases", "HelmRelease"),
+    ("source.toolkit.fluxcd.io", ("v1", "v1beta2"), "helmrepositories", "HelmRepository"),
+    ("source.toolkit.fluxcd.io", ("v1", "v1beta2"), "ocirepositories", "OCIRepository"),
+)
+
 # Captured-folder layout (`kubectl get <plural> -A -o json` per file).
 FROM_FOLDER_KUBEAPI: dict[str, str] = {
     "namespaces.json": "Namespace",
@@ -84,4 +102,10 @@ FROM_FOLDER_TRIVY: dict[str, str] = {
 FROM_FOLDER_KYVERNO: dict[str, str] = {
     "policyreports.json": "PolicyReport",
     "clusterpolicyreports.json": "ClusterPolicyReport",
+}
+FROM_FOLDER_GITOPS: dict[str, str] = {
+    "applications.json": "Application",
+    "helmreleases.json": "HelmRelease",
+    "helmrepositories.json": "HelmRepository",
+    "ocirepositories.json": "OCIRepository",
 }

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import RequestFactory, override_settings
 from django.utils import timezone
@@ -182,65 +182,13 @@ def test_sync_trusted_identities_refuses(tmp_path, bad):
     assert TrustedIdentity.objects.count() == 2, "a refused file changes nothing"
 
 
-# ── load_exceptions ──────────────────────────────────────────────
+# ── Removed commands ─────────────────────────────────────────────
 
 
-def _exceptions(expires: str) -> str:
-    return f"""
-vulnerabilities:
-  - id: CVE-2026-0001
-    aliases: [GHSA-aaaa-bbbb-cccc]
-    purl: pkg:deb/debian/openssl
-    images: ["ghcr.io/up/*"]
-    status: accepted
-    reason: no upstream release carries the fix yet
-    owner: someone
-    expires: {expires}
-  - id: CVE-2020-0001
-    purl: pkg:golang/golang.org/x/net
-    status: accepted
-    reason: expired long ago and is skipped
-    owner: someone
-    expires: 2020-01-01
-"""
-
-
-@pytest.mark.django_db
-def test_load_exceptions_is_idempotent_and_marks_break_glass(tmp_path):
-    f = tmp_path / "exceptions.yaml"
-    exp = (timezone.localdate() + timedelta(days=30)).isoformat()
-    f.write_text(_exceptions(exp))
-    call_command("load_exceptions", str(f), "--dry-run", stdout=io.StringIO())
-    assert UnitDecision.objects.count() == 0
-    call_command("load_exceptions", str(f), stdout=io.StringIO())
-    call_command("load_exceptions", str(f), stdout=io.StringIO())
-    (d,) = UnitDecision.objects.all()
-    assert (d.unit_key, d.source, d.images, d.expires.isoformat()) == (
-        "CVE-2026-0001|openssl", "import", ["ghcr.io/up/*"], exp)
-
-    f.write_text(_exceptions((timezone.localdate() + timedelta(days=40)).isoformat()))
-    call_command("load_exceptions", str(f), "--since", timezone.localdate().isoformat(), stdout=io.StringIO())
-    newest = UnitDecision.objects.order_by("-id").first()
-    assert newest.source == "break_glass" and "break-glass" in newest.reason
-
-
-@pytest.mark.django_db
-def test_load_exceptions_takes_nothing_new_from_kubeposture_own_export(tmp_path):
-    from core.cve import export
-
-    day = timezone.localdate() + timedelta(days=10)
-    UnitDecision.objects.create(unit_key="CVE-2026-0001|@types/node", status="upgrade", expires=day, band="scheduled",
-                                reason="Upgrade to the fixed release", images=["ghcr.io/up/api"],
-                                purl="pkg:npm/@types/node", decided_by="a@x")
-    # The scanner's name for the package is not the purl's.
-    UnitDecision.objects.create(unit_key="CVE-2026-0002|libssl3", status="accepted", expires=day, band="scheduled",
-                                reason="No fixed package yet", images=["ghcr.io/up/api"],
-                                purl="pkg:deb/debian/openssl", decided_by="a@x")
-    f = tmp_path / "exceptions.yaml"
-    assert export.export(str(f), write=True)["entries"] == 2
-    out = io.StringIO()
-    call_command("load_exceptions", str(f), stdout=out)
-    assert "imported 0, already held 2" in out.getvalue() and UnitDecision.objects.count() == 2
+def test_load_exceptions_is_gone():
+    """Decisions come from the policy repository (sync_policy); an exceptions file is not imported."""
+    with pytest.raises(CommandError, match="Unknown command"):
+        call_command("load_exceptions", "x.yaml")
 
 
 # ── OSV re-match of candidates ───────────────────────────────────
@@ -304,48 +252,27 @@ def test_gate_and_cve_gauges():
 
 
 @pytest.mark.django_db
-def test_gates_pages_and_decide_from_a_candidate(client):
+def test_gates_pages_are_read_only_and_give_paste_ready_entries(client):
     rel = CandidateRelease.objects.create(source="ghcr.io/up/api", kind="image", name="ghcr.io/up/api", version="1",
                                           state="blocked", verdict="block", evaluated_at=timezone.now())
     img = CandidateImage.objects.create(release=rel, repository="ghcr.io/up/api", tag="1")
     now = timezone.now()
     CandidateFinding.objects.create(image=img, vuln_id="CVE-2026-0001", unit_key="CVE-2026-0001|openssl",
-                                    pkg_name="openssl", severity="critical", band="out_of_band", blocking=True,
-                                    first_seen=now, last_seen=now)
-    viewer = User.objects.create_user("viewer", password="x")
-    client.force_login(viewer)
-    assert client.get("/gates/").status_code == 200
+                                    pkg_name="openssl", purl="pkg:deb/debian/openssl", severity="critical",
+                                    band="out_of_band", blocking=True, first_seen=now, last_seen=now)
+    client.force_login(User.objects.create_user("viewer", password="x"))
+    page = client.get("/gates/").content.decode()
+    assert "Learning mode" in page and "not configured" in page
     assert b"ghcr.io/up/api" in client.get("/gates/candidates/?state=blocked").content
     page = client.get(f"/gates/candidates/{rel.id}/")
-    assert page.status_code == 200 and b"CVE-2026-0001|openssl" in page.content
-    form = {"units": ["CVE-2026-0001|openssl"], "status": "accepted",
-            "expires": (timezone.localdate() + timedelta(days=10)).isoformat(),
-            "reason": "no upstream release carries the fix yet"}
-    client.post(f"/gates/candidates/{rel.id}/", form)
-    assert UnitDecision.objects.count() == 0  # a viewer may not decide
-
-    viewer.groups.add(Group.objects.get_or_create(name="SecEngineer")[0])
-    client.post(f"/gates/candidates/{rel.id}/", form)
-    (d,) = UnitDecision.objects.all()
-    assert d.images == ["ghcr.io/up/api"] and d.decided_by == "viewer"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("target, lands_on", [
-    ("/gates/candidates/7/", "/gates/candidates/7/"),
-    ("", "/gates/"),
-    ("//evil.example/x", "/gates/"),
-    ("/\\evil.example/x", "/gates/"),  # browsers read "/\" as "//"
-    ("https://evil.example/x", "/gates/"),
-    ("javascript:alert(1)", "/gates/"),
-])
-def test_approving_returns_only_to_a_page_of_this_site(client, target, lands_on):
-    d = UnitDecision.objects.create(unit_key="CVE-2026-0001|openssl", status="accepted", band="immediate",
-                                    expires=timezone.localdate() + timedelta(days=5), decided_by="a@x",
-                                    reason="No fixed package yet")
-    client.force_login(User.objects.create_user("viewer", password="x"))
-    r = client.post(f"/gates/decisions/{d.id}/approve/", {"next": target})
-    assert (r.status_code, r["Location"]) == (302, lands_on)
+    body = page.content.decode()
+    assert page.status_code == 200 and "CVE-2026-0001|openssl" in body
+    assert "Paste-ready decisions" in body and "package: pkg:deb/debian/openssl" in body and "reason: TODO" in body
+    assert "<form" not in body.split("Paste-ready")[0].split("Units")[1]
+    client.post(f"/gates/candidates/{rel.id}/", {"units": ["CVE-2026-0001|openssl"], "status": "accepted"})
+    assert UnitDecision.objects.count() == 0
+    for url in ("/gates/sources/", "/gates/quarantine/", "/gates/proposals/"):
+        assert client.get(url).status_code == 200, url
 
 
 # ── MCP ──────────────────────────────────────────────────────────
@@ -466,7 +393,8 @@ def test_the_mcp_instructions_name_only_tools_that_exist():
     source = Path(cve_mcp.__file__).read_text()
     tools = set(re.findall(r"@server\.tool\(\)\n    def (\w+)\(", source))
     prompts = set(re.findall(r"@server\.prompt\(\)\n    def (\w+)\(", source))
-    assert {"candidates_list", "candidate", "decide_release", "approvals", "approve", "fix_eta"} <= tools
+    assert {"candidates_list", "candidate", "decide_release", "decide", "fix_eta"} <= tools
+    assert not {"approvals", "approve", "export_exceptions"} & tools     # decisions are made in the policy repository
     called = set(re.findall(r"\b([a-z_]+)\(", cve_mcp.INSTRUCTIONS))
     assert called and called <= tools, called - tools
     assert set(re.findall(r"prompt `(\w+)`", cve_mcp.INSTRUCTIONS)) <= prompts

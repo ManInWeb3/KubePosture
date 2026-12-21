@@ -4,34 +4,29 @@
 {% block title %}Gates — KubePosture{% endblock %}
 {% block breadcrumbs %}
 <ol class="breadcrumb" aria-label="breadcrumbs">
-  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gate candidates</a></li>
-  <li class="breadcrumb-item active" aria-current="page">Configuration and approvals</li>
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Policy and configuration</li>
 </ol>
 {% endblock %}
 
 {% block content %}
 {% help "Gates" %}
-  <p class="mb-0">The gates configuration is declared in deployment values (<code>GATES_CONFIG_FILE</code>) and
-  read-only here: a change is a reviewed change to those values. Every verdict carries this hash and the scorer
-  version, so a changed verdict can be traced to a config or scorer change.</p>
+  <p class="mb-0">The release rule lives in the supply-chain policy repository (mode, allowed sources, accepted
+  findings, quarantine profiles), synced every few minutes; the gates configuration (<code>GATES_CONFIG_FILE</code>)
+  in deployment values. Both are read-only here: a change is a reviewed pull request.</p>
 {% endhelp %}
+{% include "gates/_policy.html" with tab="policy" %}
 
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Waiting for approval</h3></div>
-  <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead><tr><th>Unit</th><th>Status</th><th>Expires</th><th>Band</th><th>Images</th><th>Decided by</th><th></th></tr></thead>
-      <tbody>
-        {% for d in pending %}
-        <tr><td class="font-monospace small">{{ d.unit }}</td><td>{{ d.status }}</td><td>{{ d.expires }}</td><td>{{ d.band }}</td>
-          <td class="small">{{ d.images|join:", "|default:"all" }}</td><td>{{ d.by }}</td>
-          <td>{% if can_decide %}<form method="post" action="{% url 'gates-decision-approve' d.id %}" class="m-0">{% csrf_token %}
-            <button class="btn btn-sm btn-outline-primary">Approve</button></form>{% endif %}</td></tr>
-        {% empty %}
-        <tr><td colspan="7" class="text-muted">Nothing waits for approval.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  <div class="card-header"><h3 class="card-title">Policy repository</h3></div>
+  <div class="card-body">
+    <dl class="row mb-0 small">
+      <dt class="col-3">Repository</dt><dd class="col-9">{% if policy.url %}<a href="{{ policy.url }}" rel="noopener noreferrer">{{ policy.url }}</a> ({{ policy.ref }}){% else %}not configured{% endif %}</dd>
+      <dt class="col-3">Mode</dt><dd class="col-9"><strong>{{ policy.mode }}</strong></dd>
+      <dt class="col-3">Commit</dt><dd class="col-9 font-monospace">{{ policy.sha|default:"-" }}</dd>
+      <dt class="col-3">Synced</dt><dd class="col-9">{{ policy.synced_at|default:"never" }}{% if policy.checked_at %} · last checked {{ policy.checked_at }}{% endif %}</dd>
+      <dt class="col-3">Quarantine profiles</dt><dd class="col-9">{% for name, p in policy.profiles.items %}<code>{{ name }}</code>{% if name == policy.default_profile %} (default){% endif %}: {{ p.cooldown_days }} day(s){% if p.allowed_in %}, allowed in {{ p.allowed_in|join:", " }}{% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}</dd>
+    </dl>
   </div>
 </div>
 
@@ -46,9 +41,9 @@
 </div>
 
 <div class="card">
-  <div class="card-header"><h3 class="card-title">Configuration</h3></div>
+  <div class="card-header"><h3 class="card-title">Gates configuration</h3></div>
   <div class="card-body">
-    <p class="small text-muted">From <code>{{ config_file }}</code> · hash <code>{{ config_hash }}</code> · scorer <code>{{ scorer_version }}</code></p>
+    <p class="small text-muted">From <code>{{ config_file }}</code> · hash <code>{{ config_hash }}</code> · scorer <code>{{ scorer_version }}</code>. The policy repository's <code>gate:</code> keys override <code>mirror.block_bands</code>, <code>oob_min_severity</code> and <code>ratchet</code>.</p>
     <pre class="mb-0">{{ config }}</pre>
   </div>
 </div>

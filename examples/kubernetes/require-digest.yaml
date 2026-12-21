@@ -1,0 +1,40 @@
+# Optional: refuse Pods whose images are not pinned by digest, so what runs
+# is what the gate checked. Native admission (Kubernetes >= 1.30), no call
+# to KubePosture. Start with Warn + Audit; switch to [Deny] once quiet.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: require-image-digest
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: unpinned
+      expression: >-
+        (object.spec.containers.map(c, c.image)
+        + (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+        + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, c.image) : []))
+        .filter(i, !i.contains('@sha256:'))
+  validations:
+    - expression: "size(variables.unpinned) == 0"
+      messageExpression: "'image not pinned by digest (@sha256:): ' + variables.unpinned.join(', ')"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: require-image-digest
+spec:
+  policyName: require-image-digest
+  validationActions: [Warn, Audit]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system]

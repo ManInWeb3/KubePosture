@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}Quarantine — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Quarantine</li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Quarantine" %}
+  <p class="mb-0">A new digest waits its profile's cooldown, counted from KubePosture's first sighting. A
+  <code>release</code> entry in the policy repository ends it early, a <code>hold</code> keeps it past its date.
+  <strong>Running, not released</strong>: a quarantined or held digest running outside its profile's
+  <code>allowed_in</code>. <strong>Running by tag</strong>: the reference has no digest, so what runs may not be what was checked.</p>
+{% endhelp %}
+{% include "gates/_policy.html" with tab="quarantine" %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Quarantined and held</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Image</th><th>State</th><th>Why</th><th>Runs</th><th>Entries</th></tr></thead>
+      <tbody>
+        {% for q in quarantined %}
+        <tr><td class="font-monospace small">{{ q.repository }}:{{ q.version }}<div class="text-muted">{{ q.digest|truncatechars:24 }} · {{ q.component|default:"unlisted" }}</div></td>
+          <td>{{ q.state }}{% if q.until %}<div class="small text-muted">until {{ q.until }}</div>{% endif %}</td>
+          <td class="small">{{ q.reason }}</td>
+          <td class="small">{% for r in q.running %}{{ r.cluster }}/{{ r.namespace }}{% if not forloop.last %}, {% endif %}{% empty %}-{% endfor %}</td>
+          <td><button type="button" class="btn btn-sm btn-outline-secondary py-0" data-copy="{{ q.release_yaml }}" data-copied-text="Copied">release</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0" data-copy="{{ q.hold_yaml }}" data-copied-text="Copied">hold</button></td></tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-muted">Nothing is in quarantine.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Running, not released</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Where</th><th>Image</th><th>State</th></tr></thead>
+      <tbody>
+        {% for r in unreleased %}
+        <tr><td class="small">{{ r.cluster }} ({{ r.environment }}) / {{ r.namespace }} / {{ r.workload }}</td>
+          <td class="font-monospace small">{{ r.repository }}@{{ r.digest|truncatechars:24 }}</td><td>{{ r.state }}</td></tr>
+        {% empty %}
+        <tr><td colspan="3" class="text-muted">Nothing runs before its release.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Running by tag ({{ by_tag_total }})</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Where</th><th>Reference</th></tr></thead>
+      <tbody>
+        {% for r in by_tag %}
+        <tr><td class="small">{{ r.cluster }} / {{ r.namespace }} / {{ r.workload }}</td><td class="font-monospace small">{{ r.ref }}</td></tr>
+        {% empty %}
+        <tr><td colspan="2" class="text-muted">Every image runs by digest.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

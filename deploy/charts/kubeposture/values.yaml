@@ -66,6 +66,7 @@
 #       command: {$ref: "#/definitions/command"}
 #       resources: {$ref: "#/definitions/resources"}
 #       activeDeadlineSeconds: {type: integer, minimum: 1, default: 300}
+#       needsPolicyRepo: {type: boolean, default: false, description: "Rendered only when supplyChainPolicy.repo is set."}
 # @schema.root
 
 # -- Django SECRET_KEY — provide either a plaintext value or a secret reference.
@@ -391,6 +392,38 @@ trustedIdentities: []
 # Superusers (adminUser) are never changed. docs/components.md#access.
 access: {}
 
+# -- The supply-chain policy repository: the release rule (mode, allowed
+# sources, accepted findings, quarantine profiles), synced by the
+# syncPolicy CronJob; proposals opened by proposePolicy.
+# docs/supply-chain-policy.md.
+supplyChainPolicy:
+  # @schema
+  # type: string
+  # pattern: '^(https://[^/@\s]+/[^/\s]+/[^/\s]+)?$'
+  # @schema
+  # -- `https://github.com/<org>/<repo>`; empty = no repository, the gate stays in learning mode.
+  repo: ""
+  # @schema
+  # type: string
+  # minLength: 1
+  # @schema
+  # -- The branch read and proposed to.
+  ref: main
+  # @schema
+  # type: string
+  # @schema
+  # -- A Secret holding a GitHub App (`app-id`, `installation-id`,
+  # `private-key`) or a fine-grained token (`token`), scoped to that one
+  # repository: read, and Contents + Pull requests write for proposals.
+  # Mounted as files on the web pods and the CronJobs.
+  existingSecret: ""
+  # @schema
+  # type: string
+  # pattern: '^https://'
+  # @schema
+  # -- GitHub API base URL (GitHub Enterprise Server: `https://<host>/api/v3`).
+  apiUrl: https://api.github.com
+
 # @schema
 # type: object
 # additionalProperties: true
@@ -523,6 +556,45 @@ migration:
 # runaway download evicts the pod instead of counting against its memory
 # limit.
 cronJobs:
+  # @schema
+  # $ref: "#/definitions/cronJob"
+  # @schema
+  # -- Sync the supply-chain policy repository (sync_policy); rendered only
+  # with supplyChainPolicy.repo. A failing repository keeps the previous state.
+  syncPolicy:
+    enabled: true
+    needsPolicyRepo: true
+    schedule: "*/5 * * * *"
+    command: ["python", "manage.py", "sync_policy"]
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+    activeDeadlineSeconds: 240
+
+  # @schema
+  # $ref: "#/definitions/cronJob"
+  # @schema
+  # -- Open the policy repository's proposal pull requests (propose_policy):
+  # renewals, drafts for blocking findings, learned sources. Needs write
+  # permission on the repository; off by default.
+  proposePolicy:
+    enabled: false
+    needsPolicyRepo: true
+    schedule: "17 * * * *"
+    command: ["python", "manage.py", "propose_policy"]
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    activeDeadlineSeconds: 600
+
   # @schema
   # $ref: "#/definitions/cronJob"
   # @schema

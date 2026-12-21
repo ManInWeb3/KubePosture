@@ -395,6 +395,17 @@ def test_dev_ingest_token_needs_debug_and_its_token_works(client, settings):
     assert TrustedIdentity.objects.count() == 1
 
 
+
+def test_dev_gate_token_records(client, settings):
+    settings.DEBUG = True
+    out = io.StringIO()
+    call_command("dev_ingest_token", "--gate", stdout=out)
+    token = out.getvalue().strip().splitlines()[-1]
+    r = client.get("/api/v1/gate/config", HTTP_AUTHORIZATION=f"Bearer {token}")
+    assert r.status_code == 200, r.content
+    assert TrustedIdentity.objects.get(name="dev-gate").may_record
+    assert _pending(client, token, "any").status_code in (401, 403), "not an ingest token"
+
 def test_an_identity_bound_to_one_cluster_writes_no_other(client):
     key = devtoken.new_key()
     devtoken.trust(key, name="one", cluster="c-1")

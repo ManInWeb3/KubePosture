@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}Sources — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Sources</li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Sources" %}
+  <p class="mb-0">A tool may run when a component file of the policy repository lists its charts and images.
+  <strong>Learned, not listed</strong>: what KubePosture saw running or was asked about, with the file a pull request
+  would add. <strong>Running, not listed</strong>: images in the clusters no component lists.</p>
+{% endhelp %}
+{% include "gates/_policy.html" with tab="sources" %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Components</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Component</th><th>Purpose / owner</th><th>Sources</th><th>Profile</th><th>Runs in</th><th>Decisions</th></tr></thead>
+      <tbody>
+        {% for c in components %}
+        <tr><td class="font-monospace">{{ c.name }}{% if c.onboarding_until %}<div class="small text-muted">onboarding until {{ c.onboarding_until }}</div>{% endif %}</td>
+          <td class="small">{{ c.purpose }}<div class="text-muted">{{ c.owner }}</div></td>
+          <td class="small font-monospace">{% for p in c.charts %}chart {{ p }}<br>{% endfor %}{% for p in c.images %}image {{ p }}<br>{% endfor %}</td>
+          <td>{{ c.profile }}</td><td class="small">{{ c.clusters|join:", "|default:"-" }}</td><td>{{ c.decisions }}</td></tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-muted">No component is listed.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Learned, not listed</h3></div>
+  <div class="card-body">
+    {% for t in learned %}
+    <div class="mb-3">
+      <div class="d-flex align-items-center mb-1"><code class="me-2">{{ t.path }}</code>
+        {% if t.yaml %}<button type="button" class="btn btn-sm btn-outline-primary py-0" data-copy="{{ t.yaml }}" data-copied-text="Copied">Copy</button>{% else %}<span class="small text-muted">the file exists: add these sources to it</span>{% endif %}</div>
+      <div class="small text-muted">{% for r in t.rows %}{{ r.kind }} <code>{{ r.pattern }}</code> ({{ r.via }}{% if r.clusters %}: {{ r.clusters|join:", " }}{% endif %}){% if not forloop.last %}; {% endif %}{% endfor %}</div>
+      {% if t.yaml %}<pre class="mb-0 mt-1">{{ t.yaml }}</pre>{% endif %}
+    </div>
+    {% empty %}
+    <p class="text-muted mb-0">Every learned source is listed.</p>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Running, not listed</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Repository</th><th>Clusters</th></tr></thead>
+      <tbody>
+        {% for r in unlisted %}
+        <tr><td class="font-monospace small">{{ r.repository }}</td><td class="small">{{ r.clusters|join:", " }}</td></tr>
+        {% empty %}
+        <tr><td colspan="2" class="text-muted">Everything running is listed.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
