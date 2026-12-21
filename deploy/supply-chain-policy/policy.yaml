@@ -1,0 +1,22 @@
+# The release rule KubePosture applies (core/policy_file.py; checked by .github/workflows/check.yml).
+gate:
+  # learning: nothing blocks; KubePosture answers allow and lists what would block.
+  # enforce: an unlisted source or an undecided new finding at a blocking band blocks.
+  mode: learning
+  # Optional overrides of the chart's gates.mirror:
+  # block_bands: [immediate, out_of_band]
+  # oob_min_severity: high
+  # ratchet: true
+onboarding:
+  max_days: 30            # the furthest a component's onboarding_until may be
+decisions:
+  max_days:               # the furthest a decision's expires may be, per band
+    immediate: 14
+    out_of_band: 30
+    scheduled: 90
+    defer: 180
+  approvals:              # approvals a pull request needs for a decision it adds or changes
+    immediate: 2
+    out_of_band: 1
+    scheduled: 1
+    defer: 1
