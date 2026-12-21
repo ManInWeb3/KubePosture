@@ -89,7 +89,7 @@ python manage.py runserver
 ```
 
 Open http://localhost:8000/admin/ and log in with the superuser. The
-admin lists every model — Cluster, Namespace, Workload, WorkloadAlias,
+admin lists every model - Cluster, Namespace, Workload, WorkloadAlias,
 WorkloadImageObservation, WorkloadSignal, Image, Finding, FindingAction,
 ImportMark, IngestQueue, TrustedIdentity, Snapshot, EpssScore, KevEntry,
 ScanInconsistency, UserPreference.
