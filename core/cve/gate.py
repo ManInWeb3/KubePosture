@@ -25,6 +25,7 @@ from django.utils.dateparse import parse_datetime
 
 from core import gates
 from core.constants import Category, Environment, PriorityBand, Severity
+from core.cve import quarantine
 from core.cve.decisions import Matcher
 from core.cve.repos import bare_purl, canonical_repo
 from core.cve.units import (
@@ -311,18 +312,68 @@ def _decision_ref(d) -> dict:
             "expires": d.expires.isoformat() if d.expires else None, "by": d.decided_by}
 
 
-def evaluate(req: dict, *, full: bool = True) -> dict:
+def _known(units, group: set[str], package: str) -> bool:
+    """The ratchet: the target environment already runs this unit on the same repository."""
+    return any(u.package == package and group & set(u.ids) for u in units)
+
+
+def _subject(req: dict) -> tuple[str, str]:
+    """What a request's component is found by: its chart, or its image repository."""
+    return ("chart", req["source"]) if req["kind"] == "chart" else ("image", canonical_repo(req["source"]))
+
+
+def _not_allowed(req: dict, rules) -> list[dict]:
+    out = []
+    if req["kind"] == "chart" and not rules.allowed("chart", req["source"]):
+        out.append({"kind": "chart", "source": req["source"]})
+    for repo in sorted({canonical_repo(i["repository"]) for i in req["images"]}):
+        if not rules.allowed("image", repo):
+            out.append({"kind": "image", "source": repo})
+    return out
+
+
+_Q_RANK = {"released": 0, "quarantined": 1, "held": 2}
+
+
+def _quarantine(req: dict, rules, component, now) -> dict:
+    """The release's quarantine: its images' worst state (held > quarantined > released), the latest `until`."""
+    profile = rules.profile(component)
+    seen = quarantine.first_seen_many("image", {(canonical_repo(i["repository"]), i["digest"]) for i in req["images"]})
+    worst = None
+    for img in req["images"]:
+        repo = canonical_repo(img["repository"])
+        st = quarantine.state_for(first_seen=seen.get((repo, img["digest"])), digest=img["digest"], profile=profile,
+                                  entries=rules.entries.get(img["digest"], ()), now=now)
+        if worst is None or (_Q_RANK[st.state], st.until or now) > (_Q_RANK[worst.state], worst.until or now):
+            worst = st
+    return worst.public()
+
+
+def evaluate(req: dict, *, full: bool = True, rules=None, now=None) -> dict:
     """Scores and matches; writes nothing. → the response body without `release`.
-    `full`: with `closes`, the target environment's open units (not for a caller that may only dry-run)."""
+    `full`: with `closes`, the target environment's open units (not for a caller that may only dry-run).
+
+    The rule (docs/supply-chain-policy.md): a finding would block when its band blocks, no decision
+    covers it, and (ratchet) the target environment does not already run it on that repository;
+    a source would block when no component of the policy lists it. Only `enforce` blocks;
+    learning, and a component within its `onboarding_until`, answer allow with `would_block`."""
+    from core import policy
+
+    now = now or timezone.now()
+    rules = rules if rules is not None else policy.current()
+    component = rules.component_for(*_subject(req))
     cfg = gates.config()
+    mirror = gates.mirror(rules.gate_overrides(component))
+    target = cfg["mirror"]["target"]
     contexts = _contexts(req, cfg)
+    deployed = deployed_units(target, set(contexts)) if mirror.get("ratchet", True) else {}
     all_ids = {f["id"] for img in req["images"] for f in img["findings"]}
     groups = alias_map(all_ids)
     expanded = {i for g in groups.values() for i in g} | all_ids
     kev = set(KevEntry.objects.filter(vuln_id__in=expanded).values_list("vuln_id", flat=True))
     epss = dict(EpssScore.objects.filter(vuln_id__in=expanded).values_list("vuln_id", "percentile"))
     matcher = Matcher()
-    images_out, blocking = [], []
+    images_out, would_block = [], []
     for img in req["images"]:
         repo = canonical_repo(img["repository"])
         ctx = contexts[repo]
@@ -340,12 +391,15 @@ def evaluate(req: dict, *, full: bool = True) -> dict:
             )
             band, reasons = _band(stub, ctx)
             decision, stale = matcher.lookup(group, f["package"], f["purl"], repo, band)
-            is_blocking = gates.blocks(band, f["severity"]) and decision is None
+            known = _known(deployed.get(repo, ()), group | {f["id"]}, f["package"])
+            is_blocking = gates.blocks(band, f["severity"], mirror) and decision is None and not known
             row = {
                 "id": f["id"], "aliases": sorted(group - {f["id"]}), "package": f["package"], "purl": f["purl"],
                 "installed": f["installed"], "fixed": f["fixed"], "severity": f["severity"], "band": band,
                 "reasons": list(reasons), "unit": unit_key(canonical, f["package"]), "kev": stub.kev_listed,
                 "blocking": is_blocking,
+                # Already running in the target: tracked by its SLA there, not by this gate.
+                "known_in_target": known,
                 "decision": None if decision is None else _decision_ref(decision),
                 # Made at a lower band than the finding has now: it needs a new decision at this one.
                 "needs_renewal": None if stale is None else _decision_ref(stale),
@@ -353,23 +407,35 @@ def evaluate(req: dict, *, full: bool = True) -> dict:
             }
             seen[key] = row
             if is_blocking:
-                blocking.append({"repository": repo, "id": f["id"], "package": f["package"],
-                                 "severity": f["severity"], "band": band, "unit": row["unit"],
-                                 "needs_renewal": row["needs_renewal"]})
+                would_block.append({"repository": repo, "id": f["id"], "package": f["package"], "purl": f["purl"],
+                                    "severity": f["severity"], "band": band, "unit": row["unit"],
+                                    "needs_renewal": row["needs_renewal"]})
         rows = sorted(seen.values(), key=lambda r: (-BAND_RANK.get(r["band"], 0),
                                                     -SEVERITY_RANK.get(r["severity"], 0), r["id"]))
         images_out.append({"repository": repo, "tag": img["tag"], "digest": img["digest"], "context": ctx.label,
                            "findings": rows, "_packages": img["packages"]})
+    not_allowed = _not_allowed(req, rules)
+    onboarding = rules.onboarding(component, timezone.localdate())
+    enforced = not rules.learning and not onboarding
+    blocked = enforced and bool(would_block or not_allowed)
     result = {
-        "verdict": "block" if blocking else "allow",
+        "verdict": "block" if blocked else "allow",
+        "mode": rules.mode,
+        "policy_sha": rules.sha,
+        "component": component.name if component else None,
+        "onboarding_until": component.onboarding_until.isoformat() if onboarding else None,
         "config_hash": gates.config_hash(cfg),
         "scorer_version": SCORER_VERSION,
         "dry_run": req["dry_run"],
         "images": images_out,
-        "blocking": blocking,
+        "blocking": would_block if enforced else [],
+        "would_block": would_block,
+        "not_allowed": not_allowed,
+        "quarantine": _quarantine(req, rules, component, now),
+        "_now": now,
     }
     if full:
-        result["closes"] = closes(images_out, cfg["mirror"]["target"])
+        result["closes"] = closes(images_out, target)
     return result
 
 
@@ -428,8 +494,23 @@ def _in_mirror(release: CandidateRelease) -> str:
     return CandidateRelease.State.TAGGED if release.tagged_at else CandidateRelease.State.QUARANTINE
 
 
+def _sight(req: dict, result: dict, now) -> None:
+    """The ledger: each digest of the request, and the chart by version; first sighting kept."""
+    from core.models import Artifact
+
+    for img in result["images"]:
+        if img["digest"]:
+            quarantine.sight("image", img["repository"], digest=img["digest"], version=img["tag"],
+                             via=Artifact.Via.GATE, where=req["source"], now=now)
+    if req["kind"] == "chart":
+        from core.policy import _chart_key
+
+        quarantine.sight("chart", _chart_key(req["source"]), version=req["version"], via=Artifact.Via.GATE,
+                         where=req["source"], now=now)
+
+
 def record(req: dict, result: dict, *, identity: str) -> CandidateRelease:
-    now = timezone.now()
+    now = result.get("_now") or timezone.now()
     blocked = result["verdict"] == "block"
     with transaction.atomic():
         release, _ = CandidateRelease.objects.select_for_update().get_or_create(
@@ -448,7 +529,14 @@ def record(req: dict, result: dict, *, identity: str) -> CandidateRelease:
         release.break_glass, release.run_url, release.identity = req["break_glass"], req["run_url"], identity
         release.config_hash, release.scorer_version = result["config_hash"], result["scorer_version"]
         release.evaluated_at = now
+        q = result.get("quarantine") or {}
+        if not release.tagged_at:
+            release.due_at = parse_datetime(q["until"]) if q.get("until") else (None if q.get("state") == "released" else release.due_at)
         release.save()
+        _sight(req, result, now)
+        from core.learning import learn_gate
+
+        learn_gate(req, now=now)
         # Keyed by repository, not digest: a pipeline that sends no digest must not reset the dates.
         first_seen = {
             (fs["image__repository"], fs["vuln_id"], fs["pkg_name"]): fs["first_seen"]
@@ -483,7 +571,7 @@ def public(result: dict) -> dict:
         }
         for img in result["images"]
     ]
-    return {**result, "images": images}
+    return {**{k: v for k, v in result.items() if not k.startswith("_")}, "images": images}
 
 
 def pushed(body: dict) -> CandidateRelease:
@@ -507,7 +595,8 @@ def pushed(body: dict) -> CandidateRelease:
     if state == CandidateRelease.State.TAGGED:
         release.tagged_at, release.due_at = now, None
     else:
-        release.due_at = due_at
+        # KubePosture counts the quarantine (core.cve.quarantine); a caller's date only fills a gap.
+        release.due_at = release.due_at or due_at
     run_url = _run_url(body)
     if run_url:
         release.run_url = run_url
@@ -518,34 +607,62 @@ def pushed(body: dict) -> CandidateRelease:
 # ── Report (promotion pull requests) ─────────────────────────────
 
 
-def report(name: str, version: str, env: str) -> dict:
-    """What promoting `name` `version` to `env` closes there, and what it brings that is new since it was mirrored."""
+def report(name: str, version: str, env: str, *, rules=None) -> dict:
+    """What promoting `name` `version` to `env` closes there, what it brings that is new since it was
+    mirrored, and the verdict by the release rule against `env` (core.cve.check): its findings (the
+    candidate's and the runtime ones of its digests) new to `env`, with no decision in force now.
+    A version KubePosture never evaluated: `verdict: unknown`, the caller decides."""
+    from core import policy
+    from core.cve.check import blocking_findings, digest_findings
+
     if env not in {e.value for e in Environment}:
         raise GateInputError(f"env: one of {sorted(e.value for e in Environment)}")
+    rules = rules if rules is not None else policy.current()
     release = (CandidateRelease.objects.filter(name=name, version=version).order_by("-evaluated_at").first()
                or CandidateRelease.objects.filter(name=canonical_repo(name), version=version).first())
     if release is None:
-        return {"found": False, "release": None,
+        return {"found": False, "release": None, "verdict": "unknown", "mode": rules.mode, "blocking": [],
                 "markdown": f"KubePosture holds no gate verdict for `{name}` `{version}`."}
+    component = rules.component_for("chart" if release.kind == "chart" else "image",
+                                    release.source if release.kind == "chart" else release.name)
+    mirror = gates.mirror(rules.gate_overrides(component))
     lines = [f"### KubePosture: `{release.name}` `{version}` → {env}", "",
              f"Gate: **{release.verdict}** ({release.state}), last evaluated {release.evaluated_at:%Y-%m-%d %H:%M} UTC."]
-    closing, new = [], []
+    closing, new, blocking = [], [], []
     images = list(release.images.defer("packages"))
     units = deployed_units(env, {img.repository for img in images})
+    matcher = Matcher()
     for img in images:
         present = set()
+        rows = []
         for f in img.findings.all():
             for i in {f.vuln_id, *(f.aliases or [])}:
                 present.add((i, f.pkg_name))
             if f.first_seen > (release.pushed_at or release.evaluated_at):
                 new.append(f"- {f.severity} `{f.vuln_id}` {f.pkg_name} in `{img.repository}` ({f.band}, {f.origin})")
+            rows.append({"id": f.vuln_id, "ids": {f.vuln_id, *(f.aliases or [])}, "package": f.pkg_name,
+                         "purl": f.purl, "severity": f.severity, "band": f.band, "origin": f"candidate {f.origin}"})
+        if img.digest:
+            known = {(r["id"], r["package"]) for r in rows}
+            rows += [r for r in digest_findings(img.repository, img.digest)
+                     if r["origin"] == "runtime" and (r["id"], r["package"]) not in known]
+        for b in blocking_findings(img.repository, rows, env, mirror, matcher, units):
+            blocking.append({"repository": img.repository, **b})
         for u in units.get(img.repository, []):
             if not any((i, u.package) in present for i in u.ids):
                 closing.append(f"- `{u.key}` ({u.band}) on {', '.join(sorted({w['cluster'] for w in u.workloads}))}")
+    enforced = not rules.learning and not rules.onboarding(component, timezone.localdate())
+    verdict = "block" if blocking and enforced else "allow"
     lines += ["", f"**Closes in {env}:** {len(closing)}", *closing[:50]]
     if len(closing) > 50:
         lines.append(f"- … {len(closing) - 50} more")
     lines += ["", f"**New since it was mirrored:** {len(new)}", *new[:50]]
+    title = f"Blocks promotion to {env}" if enforced else f"Would block promotion to {env} ({rules.mode} mode)"
+    lines += ["", f"**{title}:** {len(blocking)}"]
+    lines += [f"- {b['severity']} `{b['id']}` {b['package']} in `{b['repository']}` ({b['band']}, {b['origin']})"
+              for b in blocking[:50]]
+    if blocking:
+        lines.append("Accept or fix each in the policy repository; the paste-ready entries are on the candidate page.")
     lines += ["", f"[Candidate in KubePosture]({release_url(release)})"]
-    return {"found": True, "release": release_dict(release), "markdown": "\n".join(lines)}
-
+    return {"found": True, "release": release_dict(release), "verdict": verdict, "mode": rules.mode,
+            "blocking": blocking if enforced else [], "would_block": blocking, "markdown": "\n".join(lines)}

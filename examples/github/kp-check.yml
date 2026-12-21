@@ -1,0 +1,53 @@
+# A deploy repository's PR check: render every app the PR changes and ask KubePosture
+# whether its images and charts may be deployed to prod. Exit 1 (block) fails the check.
+# Layout assumed: apps/<app>/ is a chart with values-prod.yaml. PRs from forks get no
+# OIDC token, so this check fails there.
+name: KubePosture check
+
+on:
+  pull_request:
+    paths: ["apps/**"]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the OIDC token kP verifies (a dry-run-only identity)
+    env:
+      KUBEPOSTURE_URL: https://kubeposture.example.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # for the diff against the base branch
+
+      - name: Get the kP CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ManInWeb3/KubePosture
+          ref: v0.7.0 # better: the tag's commit SHA
+          path: .kubeposture
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: Install PyYAML
+        run: python3 -m pip install --user pyyaml==6.0.3
+
+      - name: Render the changed apps and ask KubePosture
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          apps=$(git diff --name-only "origin/$BASE_REF...HEAD" -- apps/ | cut -d/ -f2 | sort -u)
+          for app in $apps; do
+            [ -f "apps/$app/Chart.yaml" ] || continue # removed in this PR
+            helm dependency build "apps/$app" >/dev/null
+            helm template "$app" "apps/$app" -f "apps/$app/values-prod.yaml"
+            echo "---"
+          done > rendered.yaml
+          python3 .kubeposture/scripts/kp_check.py --env prod -f rendered.yaml

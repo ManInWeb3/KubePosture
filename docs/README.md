@@ -9,8 +9,9 @@
 - [OSV vulnerability lane](osv.md) — SBOMs evaluated against OSV.dev advisories as gap-fill next to Trivy: measured delta, version-range evaluation, finding shape, operations.
 - [Data Retention & Pruning](pruning.md) — what `prune_stale_data` deletes, what is kept, safety rules.
 - [JWT proxy auth](auth-jwt-proxy.md) — running behind an authenticating reverse proxy.
-- [CVE triage over MCP](cve-triage.md) — units, facts, suggested class, answers and decisions, exceptions export.
-- [Release gate](gate.md) — CI asks before a release ships: scoring in the target context, scoped decisions with approval, candidates, fix location and ETA.
+- [CVE triage over MCP](cve-triage.md) — units, facts, suggested class, answers, paste-ready decisions.
+- [Release gate](gate.md) — CI asks before a release ships: scoring in the target context, candidates, fix location and ETA.
+- [Supply-chain policy repository](supply-chain-policy.md) — the rule and decisions in git: access, learning → first commit → enforce, quarantine, CI callers, upgrading to 0.7.0.
 - [Components and workload identity](components.md) — web / ingest / gate split, the metrics port, password login, OIDC workload identity, roles from configuration.
 
 ## Design (not implemented)

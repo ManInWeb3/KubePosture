@@ -3,16 +3,12 @@ decisions, export, govulncheck output parsing."""
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 
 import pytest
-import yaml
-from django.contrib.auth.models import User
 from django.test import override_settings
-from django.utils import timezone
 
 from core.constants import Category, Environment, PriorityBand, Severity, Source
-from core.cve import assess, export
+from core.cve import assess
 from core.cve.classify import Answer, Facts, classify
 from core.cve.govulncheck import parse_output, unit_state
 from core.cve.units import ScopeError, build_units, check_scope
@@ -181,71 +177,29 @@ def test_answers_need_evidence_and_person_outranks_agent():
 
 
 @pytest.mark.django_db
-@override_settings(CVE_ACTOR="alice", CVE_EXCEPTION_OWNER="devops")
-def test_decide_limits_and_export_round_trip(tmp_path):
+def test_draft_gives_entries_for_the_policy_repository_and_records_nothing(tmp_path):
+    from core import policy_file as pf
+
     c, w1, w2, own, up = _world()
     _finding(c, w2, up, "CVE-2026-1000", "golang.org/x/net")
-    _finding(c, w2, up, "CVE-2026-2000", "openssl", fixed="", band=PriorityBand.SCHEDULED.value)
-    _finding(c, w2, up, "CVE-2026-4000", "busybox", kev=True)
     _finding(c, w2, up, "CVE-2026-5000", "nopurl", fixed="", band=PriorityBand.SCHEDULED.value)
-    # The SBOM gives a unit its purl; an exceptions file matches by it.
-    for name, purl in (("golang.org/x/net", "pkg:golang/golang.org/x/net@1.0.0"),
-                       ("openssl", "pkg:deb/debian/openssl@1.0.0?distro=debian-12")):
-        SbomComponent.objects.create(image=up, purl=purl, name=name, version="1.0.0")
-    today = timezone.localdate()
-
-    # The MCP server's actor has to be a KubePosture user who may decide.
-    with pytest.raises(assess.InputError, match="no KubePosture user"):
-        assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
-                      "Upgrade worker chart to 2.1 next sprint", dry_run=True)
-    alice = User.objects.create_user("alice")
-    with pytest.raises(assess.InputError, match="decisions.roles"):
-        assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
-                      "Upgrade worker chart to 2.1 next sprint", dry_run=True)
-    alice.is_superuser = True
-    alice.save()
-
-    with pytest.raises(assess.InputError, match="30-day limit"):
-        assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=45)),
-                      "Upgrade worker chart to 2.1 next sprint", dry_run=True)
-    with pytest.raises(assess.InputError, match="not_affected needs"):
-        assess.decide(["CVE-2026-1000|golang.org/x/net"], "not_affected", str(today + timedelta(days=10)),
-                      "We do not use HTTP/2 anywhere in it", dry_run=True)
-    with pytest.raises(assess.InputError, match="7-day limit"):
-        assess.decide(["CVE-2026-4000|busybox"], "accepted", str(today + timedelta(days=10)),
-                      "Bridge until the rebuilt base image rolls out", dry_run=True)
-
-    dry = assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
-                        "Upgrade worker chart to 2.1 next sprint")
-    assert dry["dry_run"] and not UnitDecision.objects.exists()
-
-    assess.decide(["CVE-2026-1000|golang.org/x/net"], "upgrade", str(today + timedelta(days=20)),
-                  "Upgrade worker chart to 2.1 next sprint", dry_run=False)
-    assess.decide(["CVE-2026-2000|openssl"], "accepted", str(today + timedelta(days=80)),
-                  'No fixed openssl yet; "worker" only talks to internal services', dry_run=False)
-    assess.decide(["CVE-2026-5000|nopurl"], "accepted", str(today + timedelta(days=80)),
-                  "Nothing fixes it yet and nothing reaches it", dry_run=False)
-    UnitDecision.objects.create(unit_key="CVE-2026-0001|old", status="accepted", purl="pkg:generic/old",
-                                expires=today - timedelta(days=1), reason="expired", decided_by="x")
-
-    out = export.export(str(tmp_path / "exceptions.yaml"), write=True)
-    data = yaml.safe_load((tmp_path / "exceptions.yaml").read_text())
-    entries = {e["id"]: e for e in data["vulnerabilities"]}
-    assert set(entries) == {"CVE-2026-1000", "CVE-2026-2000"}
-    assert entries["CVE-2026-1000"]["status"] == "accepted"
-    assert entries["CVE-2026-1000"]["reason"].startswith("Fix by upgrade.")
-    assert entries["CVE-2026-2000"]["images"] == ["ghcr.io/up/worker"]
-    assert entries["CVE-2026-2000"]["owner"] == "devops"
-    assert entries["CVE-2026-2000"]["reason"].endswith("internal services")
-    assert entries["CVE-2026-2000"]["expires"] == today + timedelta(days=80)
-    assert entries["CVE-2026-2000"]["purl"] == "pkg:deb/debian/openssl"
-    assert out["entries"] == 2 and out["diff"]
-    assert out["skipped"] == ["CVE-2026-5000|nopurl"]  # no purl: said, not written
-
-
-@pytest.mark.django_db
-def test_export_empty_is_valid_yaml():
-    assert yaml.safe_load(export.render([])) == {"vulnerabilities": []}
+    SbomComponent.objects.create(image=up, purl="pkg:golang/golang.org/x/net@1.0.0", name="golang.org/x/net",
+                                 version="1.0.0")
+    out = assess.draft(["CVE-2026-1000|golang.org/x/net", "CVE-2026-5000|nopurl"], "accepted", "",
+                       "Upgrade worker chart to 2.1 next sprint")
+    assert out["units"] == 2 and not UnitDecision.objects.exists()
+    assert "package: pkg:golang/golang.org/x/net" in out["yaml"] and "no purl reported" in out["yaml"]
+    (tmp_path / "components").mkdir()
+    (tmp_path / "components/worker.yaml").write_text(
+        "purpose: The worker\nowner: platform\nimages: [ghcr.io/up/worker]\n" + out["yaml"])
+    tree = pf.load_tree(tmp_path)
+    (d,) = tree.components[0].decisions
+    assert d.reason == "Upgrade worker chart to 2.1 next sprint" and d.status == "accepted"
+    na = assess.draft(["CVE-2026-1000|golang.org/x/net"], "not_affected", "2027-01-01")
+    assert "justification: TODO" in na["yaml"] and "expires: 2027-01-01" in na["yaml"] and "reason: TODO" in na["yaml"]
+    for bad in ({"status": "upgrade"}, {"expires": "soon"}):
+        with pytest.raises(assess.InputError):
+            assess.draft(["CVE-2026-1000|golang.org/x/net"], **bad)
 
 
 # ── Advisories and govulncheck ───────────────────────────────────

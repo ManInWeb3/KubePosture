@@ -152,3 +152,45 @@ class CandidateFinding(models.Model):
 
     def __str__(self) -> str:
         return f"{self.vuln_id} {self.pkg_name}"
+
+
+class Artifact(models.Model):
+    """The quarantine ledger: a digest (or a classic chart's version) and when KubePosture first saw it.
+
+    The cooldown counts from `first_seen`, never from an upstream timestamp (those can be
+    forged). Images and OCI charts are keyed by digest; a classic chart (no registry
+    digest) by version, with the `.tgz` digest kept to flag a republished version.
+    """
+
+    class Kind(models.TextChoices):
+        IMAGE = "image", "Image"
+        CHART = "chart", "Chart"
+
+    class Via(models.TextChoices):
+        GATE = "gate", "A gate request"
+        IMPORT = "import", "A cluster import"
+
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    repository = models.CharField(max_length=512, help_text="Canonical (core.cve.repos), or the chart's repo/name.")
+    digest = models.CharField(max_length=80, blank=True)
+    version = models.CharField(max_length=128, blank=True, help_text="Chart version, or the last tag seen.")
+    first_seen = models.DateTimeField()
+    first_seen_via = models.CharField(max_length=8, choices=Via.choices)
+    first_seen_where = models.CharField(max_length=512, blank=True, help_text="The pipeline's source, or the cluster.")
+    last_seen = models.DateTimeField()
+    republished = models.BooleanField(default=False, help_text="Classic chart: the .tgz digest changed for this version.")
+
+    class Meta:
+        ordering = ["-first_seen"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind", "repository", "digest"], condition=~models.Q(digest=""), name="artifact_digest",
+            ),
+            models.UniqueConstraint(
+                fields=["kind", "repository", "version"], condition=models.Q(digest=""), name="artifact_version",
+            ),
+        ]
+        indexes = [models.Index(fields=["digest"], name="artifact_digest_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.repository}@{self.digest or self.version}"

@@ -1,7 +1,7 @@
-"""Read API and CVE decisions (session auth — IsAuthenticated default)."""
+"""Read API (session auth — IsAuthenticated default)."""
 from django.urls import path
 
-from core.api import views_decisions, views_read, views_snapshot
+from core.api import views_read, views_snapshot
 
 urlpatterns = [
     path("clusters/", views_read.ClusterListView.as_view(), name="cluster-list"),
@@ -17,7 +17,4 @@ urlpatterns = [
     path("sbom/search/", views_read.SbomSearchView.as_view(), name="sbom-search"),
     # Snapshot trends
     path("snapshots/series/", views_snapshot.SnapshotSeriesView.as_view(), name="snapshot-series"),
-    # CVE decisions (roles per band, docs/gate.md)
-    path("cve/decisions/", views_decisions.decision_create, name="cve-decision-create"),
-    path("cve/decisions/<int:pk>/approve/", views_decisions.decision_approve, name="cve-decision-approve"),
 ]

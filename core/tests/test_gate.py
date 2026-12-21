@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from core import gates, oidc
 from core.constants import Category, Environment, PriorityBand, Severity, Source
-from core.cve import assess, candidates, decisions, export, fixes
+from core.cve import assess, candidates, decisions, fixes
 from core.cve.decisions import DecisionError, Target
 from core.cve.repos import bare_purl, canonical_repo
 from core.cve.units import build_units
@@ -53,6 +53,16 @@ def _token(key, *, iss=GH, aud="kubeposture-gate", sub=MIRROR_SUB, lifetime=300,
     now = int(time.time()) - age
     body = {"iss": iss, "aud": aud, "sub": sub, "iat": now, "exp": now + lifetime, **claims}
     return jwt.encode(body, key, algorithm="RS256", headers={"kid": "k1"})
+
+
+@pytest.fixture(autouse=True)
+def _rules(request):
+    """These tests predate the policy repository: they run with its rules off (core.tests.policy_helpers)."""
+    if request.node.get_closest_marker("django_db"):
+        request.getfixturevalue("db")
+        from core.tests.policy_helpers import enforce_everything
+
+        enforce_everything()
 
 
 @pytest.fixture(autouse=True)
@@ -365,7 +375,8 @@ def test_scoped_decision_matches_by_alias_and_repository_glob():
 
 
 @pytest.mark.django_db
-def test_immediate_needs_a_second_person(tmp_path, settings):
+def test_immediate_needs_a_second_person_and_is_not_in_force_until_then(tmp_path, settings):
+    """Legacy rows made in KubePosture before the policy repository: approval still gates them."""
     f = tmp_path / "gates.yaml"
     f.write_text("decisions:\n  approvers: {immediate: 2}\n  max_days: {immediate: 7}\n")
     settings.GATES_CONFIG_FILE = str(f)
@@ -374,34 +385,28 @@ def test_immediate_needs_a_second_person(tmp_path, settings):
     with pytest.raises(DecisionError):
         decisions.record([t], "accepted", timezone.localdate() + timedelta(days=30), WHY, actor="a@x")
     (d,) = decisions.record([t], "accepted", timezone.localdate() + timedelta(days=7), WHY, actor="a@x")
-    assert d.needs_approval and not d.approved
+    assert d.needs_approval and not d.approved and decisions.pending() == [d]
     assert decisions.Matcher().match({"CVE-2026-0001"}, "openssl", "", "ghcr.io/up/api") is None
-    assert [(p["unit"], p["id"]) for p in candidates.pending_approvals()] == [(t.unit_key, d.id)]
-    a, b = _decider("a", "A@x"), _decider("b", "b@x")
-    with pytest.raises(DecisionError, match="another person"):
-        decisions.approve(d, a)  # the same person, whatever the spelling of the address
-    d.decided_by = " A@X "  # as an older row may have stored it
-    with pytest.raises(DecisionError, match="another person"):
-        decisions.approve(d, a)
-    d.decided_by = "a@x"
-    with pytest.raises(DecisionError, match="decisions.roles"):
-        decisions.approve(d, User.objects.create_user("viewer"))
-    decisions.approve(d, b)
-    with pytest.raises(DecisionError, match="already approved"):
-        decisions.approve(d, _decider("c", "c@x"))
-    assert UnitDecision.objects.get(pk=d.pk).approved_by == "b@x"
-    assert candidates.pending_approvals() == []
+    UnitDecision.objects.filter(pk=d.pk).update(approved_by="b@x", approved_at=timezone.now())
     assert decisions.Matcher().match({"CVE-2026-0001"}, "openssl", "", "ghcr.io/up/api")
 
 
 @pytest.mark.django_db
-def test_decide_roles(client):
-    u = User.objects.create_user("viewer", password="x")
-    client.force_login(u)
+def test_deciding_in_kubeposture_is_gone(client):
+    """Decisions are made in the policy repository: no route, view or function writes one for a person."""
+    from django.urls import NoReverseMatch, reverse
+
+    client.force_login(User.objects.create_superuser("root", password="x"))
     body = {"units": ["CVE-1|x"], "status": "accepted", "expires": "2099-01-01", "reason": "r"}
-    assert client.post("/api/v1/cve/decisions/", body, content_type="application/json").status_code == 403
-    u.groups.add(Group.objects.get_or_create(name="SecEngineer")[0])
-    assert decisions.can_decide(u)
+    assert client.post("/api/v1/cve/decisions/", body, content_type="application/json").status_code == 404
+    assert client.post("/api/v1/cve/decisions/1/approve/").status_code == 404
+    assert client.post("/gates/decisions/1/approve/").status_code == 404
+    for name in ("gates-decision-approve", "cve-decision-create", "cve-decision-approve"):
+        with pytest.raises(NoReverseMatch):
+            reverse(name, args=[1]) if "approve" in name else reverse(name)
+    for name in ("decide", "approve", "can_decide", "resolve_actor"):
+        assert not hasattr(decisions, name)
+    assert not hasattr(assess, "decide") and not hasattr(candidates, "pending_approvals")
 
 
 # ── Fix location and ETA ─────────────────────────────────────────
@@ -493,9 +498,6 @@ def test_a_decision_without_a_package_covers_only_findings_without_one():
     m = decisions.Matcher()
     assert m.match({"CVE-2026-0001"}, "openssl", "", "ghcr.io/up/api") is None
     assert m.match({"CVE-2026-0001"}, "", "", "ghcr.io/up/api")
-    # No purl, no entry in an exceptions file; the export says so and does not fail.
-    out = export.export()
-    assert out["entries"] == 0 and out["skipped"] == ["CVE-2026-0001|"]
 
 
 @pytest.mark.django_db
@@ -506,28 +508,29 @@ def test_a_renewal_waiting_for_approval_does_not_end_the_decision_before_it(tmp_
     gates.reset()
     t, day = _target(band="immediate"), timezone.localdate()
     (first,) = decisions.record([t], "accepted", day + timedelta(days=3), WHY, actor="a@x")
-    decisions.approve(first, _decider("b", "b@x"))
+    _approve(first)
     (renewal,) = decisions.record([t], "accepted", day + timedelta(days=7), WHY, actor="a@x")
 
     assert decisions.in_force() == [first] and decisions.pending() == [renewal]
     assert decisions.Matcher().match({"CVE-2026-0001"}, "openssl", "", "ghcr.io/up/api", "immediate") == first
     assert assess.latest_decisions([t.unit_key])[t.unit_key] == first  # the MCP server reads the same
 
-    decisions.approve(renewal, _decider("c", "c@x"))
+    _approve(renewal)
     assert decisions.in_force() == [renewal] and decisions.pending() == []
 
 
+def _approve(d):
+    UnitDecision.objects.filter(pk=d.pk).update(approved_by="b@x", approved_at=timezone.now())
+    d.refresh_from_db()
+
+
 @pytest.mark.django_db
-def test_not_affected_on_a_deployed_unit_needs_evidence_on_every_path(client):
+def test_not_affected_on_a_deployed_unit_needs_evidence():
     c, w, img = _world()
     _finding(c, w, img, "CVE-2026-0001", "openssl")
-    client.force_login(_decider("a", "a@x"))
-    body = {"units": ["CVE-2026-0001|openssl"], "status": "not_affected", "reason": WHY,
-            "expires": (timezone.localdate() + timedelta(days=5)).isoformat()}
-    r = client.post("/api/v1/cve/decisions/", body, content_type="application/json")
-    assert r.status_code == 400 and "not_affected needs" in r.content.decode()
-    r = client.post("/api/v1/cve/decisions/", body | {"release_id": [1]}, content_type="application/json")
-    assert r.status_code == 400  # not a 500
+    with pytest.raises(DecisionError, match="not_affected needs"):
+        decisions.check(assess.targets_from_units(["CVE-2026-0001|openssl"]), "not_affected",
+                        timezone.localdate() + timedelta(days=5), WHY)
 
 
 # ── Gate input and recording ─────────────────────────────────────
@@ -752,57 +755,6 @@ def test_workloads_that_score_the_same_are_scored_once():
     elsewhere = Workload.objects.create(cluster=dev, namespace=Namespace.objects.create(cluster=dev, name="edge"),
                                         kind="Deployment", name="api", deployed=True)
     assert release_gate._distinct([w, *same, inner, elsewhere]) == [w, inner, elsewhere]
-
-
-@pytest.mark.django_db
-def test_pending_approvals_are_listed_per_scope_and_only_while_they_can_be_approved(tmp_path, settings):
-    f = tmp_path / "gates.yaml"
-    f.write_text("decisions:\n  approvers: {immediate: 2}\n  max_days: {immediate: 7}\n")
-    settings.GATES_CONFIG_FILE = str(f)
-    gates.reset()
-    day = timezone.localdate()
-
-    def ask(repo):
-        (d,) = decisions.record([_target(band="immediate", images=(repo,))], "accepted", day + timedelta(days=7), WHY,
-                                actor="a@x")
-        return d
-
-    def waiting(keys=None):
-        return {p["id"] for p in candidates.pending_approvals(keys)}
-
-    api, web = ask("ghcr.io/up/api"), ask("ghcr.io/up/web")
-    assert waiting() == {api.id, web.id}  # one unit, two scopes: both are there to approve
-    assert waiting(["CVE-2026-0001|openssl"]) == {api.id, web.id} and waiting(["CVE-2026-0002|zlib"]) == set()
-    again = ask("ghcr.io/up/api")
-    assert waiting() == {again.id, web.id}  # replaced by a newer row of its scope
-    UnitDecision.objects.filter(pk=web.pk).update(expires=day - timedelta(days=1))
-    assert waiting() == {again.id}  # expired while it waited
-    # What is no longer listed cannot be approved into force behind the newer request's back.
-    b = _decider("b", "b@x")
-    for gone in (api, web):
-        with pytest.raises(DecisionError, match="no longer waits"):
-            decisions.approve(UnitDecision.objects.get(pk=gone.pk), b)
-    decisions.approve(again, b)
-    assert decisions.in_force() == [again] and waiting() == set()
-
-
-@pytest.mark.django_db
-def test_a_candidate_shows_only_the_pending_approval_that_covers_it(client, identities, key, tmp_path, settings):
-    f = tmp_path / "gates.yaml"
-    f.write_text("decisions:\n  approvers: {immediate: 2}\n  max_days: {immediate: 7}\n")
-    settings.GATES_CONFIG_FILE = str(f)
-    gates.reset()
-    c, w, img = _world()
-    _finding(c, w, img, "CVE-2026-0001", "openssl")
-    _evaluate(client, _token(key, **MAIN), _body([CRIT]))
-    rel = CandidateRelease.objects.get()
-    day = timezone.localdate() + timedelta(days=7)
-    decisions.record([_target(band="immediate", images=("ghcr.io/up/web",))], "accepted", day, WHY, actor="a@x")
-    (row,) = [u for u in candidates.detail(rel.id)["units"] if u["blocking"]]
-    assert row["pending_approval"] is None  # waits for approval, but for another repository
-    (mine,) = decisions.record(candidates.targets_from_release(rel.id, [row["unit"]]), "accepted", day, WHY, actor="a@x")
-    (row,) = [u for u in candidates.detail(rel.id)["units"] if u["blocking"]]
-    assert row["pending_approval"]["id"] == mine.id
 
 
 @pytest.mark.django_db

@@ -13,7 +13,14 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from core.views_access import IdentityDetailView, IdentityListView, UserListView
-from core.views_gates import CandidateDetailView, CandidateListView, DecisionApproveView, GatesView
+from core.views_gates import (
+    CandidateDetailView,
+    CandidateListView,
+    GatesView,
+    ProposalsView,
+    QuarantineView,
+    SourcesView,
+)
 from core.views_ui import (
     ClusterDeleteView,
     ClusterDetailView,
@@ -39,7 +46,9 @@ urlpatterns = [
     path("gates/", GatesView.as_view(), name="gates"),
     path("gates/candidates/", CandidateListView.as_view(), name="gates-candidates"),
     path("gates/candidates/<int:pk>/", CandidateDetailView.as_view(), name="gates-candidate"),
-    path("gates/decisions/<int:pk>/approve/", DecisionApproveView.as_view(), name="gates-decision-approve"),
+    path("gates/sources/", SourcesView.as_view(), name="gates-sources"),
+    path("gates/quarantine/", QuarantineView.as_view(), name="gates-quarantine"),
+    path("gates/proposals/", ProposalsView.as_view(), name="gates-proposals"),
     path("workloads/", WorkloadsListView.as_view(), name="workloads-list"),
     path(
         "workloads/<str:kind>/<str:name>/",

@@ -13,15 +13,15 @@ once the finding scores higher (Out-of-band → Immediate), it needs a new
 decision under that band's rules. Imported decisions carry no band and are not
 limited this way.
 
-Who decides: members of `decisions.roles` (core.gates), on every path (UI, API,
-MCP). The approver must be another member than the one who decided.
+Who decides: people, in the supply-chain policy repository (core.policy syncs it as
+decisions of source `git`; once a repository is configured only those count). KubePosture
+only proposes (core.proposals); `record` is kept for imports and tests.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
@@ -65,10 +65,16 @@ def _scope(d: UnitDecision) -> tuple:
 
 
 def in_force(today: date | None = None) -> list[UnitDecision]:
-    """The newest approved decision per (unit, repository globs), unless it has expired."""
+    """The newest approved decision per (unit, repository globs), unless it has expired.
+    With a policy repository configured, only its decisions (source `git`) count."""
+    from core import policy
+
     today = today or timezone.localdate()
     latest: dict[tuple, UnitDecision] = {}
-    for d in UnitDecision.objects.order_by("created_at", "id"):
+    qs = UnitDecision.objects.order_by("created_at", "id")
+    if policy.git_only():
+        qs = qs.filter(source=UnitDecision.Source.GIT)
+    for d in qs:
         if d.approved:
             latest[_scope(d)] = d
     return [d for d in latest.values() if d.expires and d.expires >= today]
@@ -87,8 +93,9 @@ def pending(keys=None, today: date | None = None) -> list[UnitDecision]:
 
 
 def outranked(d: UnitDecision, band: str | None) -> bool:
-    """A decision made in KubePosture at a lower band than the finding has now does not cover it."""
-    return bool(band and d.band and d.source == UnitDecision.Source.KUBEPOSTURE
+    """A decision made in KubePosture, or written in the policy repository, at a lower band than the
+    finding has now does not cover it."""
+    return bool(band and d.band and d.source in (UnitDecision.Source.KUBEPOSTURE, UnitDecision.Source.GIT)
                 and BAND_RANK.get(d.band, 0) < BAND_RANK.get(band, 0))
 
 
@@ -132,36 +139,6 @@ class Matcher:
 
 def required_approvers(band: str) -> int:
     return int(gates.config()["decisions"]["approvers"].get(band, 1))
-
-
-def can_decide(user) -> bool:
-    if user is None or not user.is_authenticated or not user.is_active:
-        return False
-    if user.is_superuser:
-        return True
-    roles = gates.config()["decisions"]["roles"]
-    return user.groups.filter(name__in=roles).exists()
-
-
-def actor_name(user) -> str:
-    """One spelling per person, whatever path they came by."""
-    return (user.email or user.username or "").strip().lower()
-
-
-def resolve_actor(who: str):
-    """The KubePosture user a named actor is (the MCP server's CVE_ACTOR)."""
-    who = (who or "").strip()
-    users = get_user_model().objects
-    user = (users.filter(username=who).first() or users.filter(email__iexact=who).first()) if who else None
-    if user is None:
-        raise DecisionError(f"{who or 'nobody'!r} is no KubePosture user: set CVE_ACTOR to your username or email")
-    return user
-
-
-def require_decider(user) -> str:
-    if not can_decide(user):
-        raise DecisionError("not a member of the gates configuration's decisions.roles")
-    return actor_name(user)
 
 
 def limit_days(status: str, target: Target) -> int:
@@ -217,57 +194,6 @@ def record(targets: list[Target], status: str, expires: date, reason: str, *, ac
                 needs_approval=source == UnitDecision.Source.KUBEPOSTURE and required_approvers(t.band) >= 2,
             ))
     return out
-
-
-def decide(user, keys, status: str, expires, reason: str, *, release_id=None, dry_run: bool = False) -> dict:
-    """The one way a person decides, from the UI, the API or the MCP server.
-
-    `keys`: unit keys of a candidate release (`release_id`) or of deployed units.
-    → {targets, made}; `made` is empty on a dry run. Raises DecisionError."""
-    actor = require_decider(user)
-    if not isinstance(keys, (list, tuple)) or not keys or not all(isinstance(k, str) for k in keys):
-        raise DecisionError("units: a list of unit keys, at least one")
-    if not isinstance(expires, date):
-        try:
-            expires = date.fromisoformat(str(expires or ""))
-        except ValueError:
-            raise DecisionError("expires: YYYY-MM-DD") from None
-    if release_id:
-        from core.cve.candidates import targets_from_release
-
-        try:
-            release_id = int(release_id)
-        except (TypeError, ValueError):
-            raise DecisionError("release_id: a candidate id") from None
-        targets = targets_from_release(release_id, list(keys))
-    else:
-        from core.cve.assess import InputError, targets_from_units
-
-        try:
-            targets = targets_from_units(list(keys))
-        except InputError as exc:
-            raise DecisionError(str(exc)) from None
-    check(targets, str(status or ""), expires, reason)
-    made = [] if dry_run else record(targets, status, expires, reason, actor=actor, check_limits=False)
-    return {"targets": targets, "made": made, "expires": expires}
-
-
-def approve(decision: UnitDecision, user) -> UnitDecision:
-    actor = require_decider(user)
-    if not decision.needs_approval:
-        raise DecisionError("this decision needs no approval")
-    if actor == (decision.decided_by or "").strip().lower():
-        raise DecisionError("the approver must be another person than the one who decided")
-    # A request that expired, or that a newer one of its scope replaced, is not what anyone is asking for now.
-    if not decision.approved and decision.pk not in {d.pk for d in pending([decision.unit_key])}:
-        raise DecisionError("this request no longer waits for approval: it expired or a newer one replaced it")
-    # Conditional, so two approvers at once cannot both be recorded.
-    done = UnitDecision.objects.filter(pk=decision.pk, approved_at__isnull=True).update(
-        approved_by=actor, approved_at=timezone.now())
-    decision.refresh_from_db()
-    if not done:
-        raise DecisionError(f"already approved by {decision.approved_by}")
-    return decision
 
 
 def worst_band(bands) -> str:

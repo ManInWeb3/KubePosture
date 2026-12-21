@@ -1,0 +1,15 @@
+{# The policy in force, on every Gates page: mode, commit, sync, and the Gates tabs. #}
+{% if policy.mode != "enforce" %}
+<div class="alert alert-warning mb-3" role="alert">
+  <strong>Learning mode:</strong> nothing blocks. Answers are <em>allow</em> and list what would block.
+  {% if not policy.configured %}No policy repository is configured (<code>supplyChainPolicy.repo</code>).{% elif policy.empty %}The policy repository is empty: run <code>init_policy_repo</code>.{% else %}Switch to <code>gate.mode: enforce</code> in the policy repository's <code>policy.yaml</code>.{% endif %}
+</div>
+{% endif %}
+{% if policy.error %}<div class="alert alert-danger mb-3" role="alert">Last sync failed; the previous state is kept: {{ policy.error }}</div>{% endif %}
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link{% if tab == 'candidates' %} active{% endif %}" href="{% url 'gates-candidates' %}">Candidates</a></li>
+  <li class="nav-item"><a class="nav-link{% if tab == 'sources' %} active{% endif %}" href="{% url 'gates-sources' %}">Sources</a></li>
+  <li class="nav-item"><a class="nav-link{% if tab == 'quarantine' %} active{% endif %}" href="{% url 'gates-quarantine' %}">Quarantine</a></li>
+  <li class="nav-item"><a class="nav-link{% if tab == 'proposals' %} active{% endif %}" href="{% url 'gates-proposals' %}">Proposals</a></li>
+  <li class="nav-item"><a class="nav-link{% if tab == 'policy' %} active{% endif %}" href="{% url 'gates' %}">Policy</a></li>
+</ul>

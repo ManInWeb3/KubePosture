@@ -5,18 +5,18 @@
 {% block breadcrumbs %}
 <ol class="breadcrumb" aria-label="breadcrumbs">
   <li class="breadcrumb-item active" aria-current="page">Gate candidates</li>
-  <li class="breadcrumb-item"><a href="{% url 'gates' %}">Configuration and approvals</a></li>
 </ol>
 {% endblock %}
 
 {% block content %}
 {% help "Gate candidates" %}
   <p>Releases a mirror pipeline asked the gate about. Its findings are scored in the target
-  environment's context; a finding in a blocking band without a decision in force blocks the release.
-  Open a blocked release to decide its units; the next mirror run then lets it through.</p>
+  environment's context; a finding new to that environment, in a blocking band, with no decision in the policy
+  repository, blocks the release (in enforce mode). Open one for its paste-ready decision entries.</p>
   <p class="mb-0">States: <strong>blocked</strong>, <strong>allowed</strong> (not copied yet),
   <strong>quarantine</strong> (copied, waiting out the cooldown), <strong>tagged</strong> (promotable).</p>
 {% endhelp %}
+{% include "gates/_policy.html" with tab="candidates" %}
 
 <div class="mb-3">
   <a class="btn btn-sm {% if not state %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'gates-candidates' %}">All</a>

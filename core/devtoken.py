@@ -49,3 +49,19 @@ def trust(key, name: str = "dev-ingest", cluster: str | None = None):
         "managed": True,  # the identity sync removes it like any unlisted row
     })
     return identity
+
+
+GATE_AUDIENCE = "kubeposture-gate"
+GATE_SUBJECT = "dev-gate"
+
+
+def trust_gate(key, name: str = "dev-gate"):
+    """A gate identity that records (like a release CI on its default branch), for local runs of the callers."""
+    from core.models import TrustedIdentity
+
+    identity, _ = TrustedIdentity.objects.update_or_create(name=name, defaults={
+        "scope": TrustedIdentity.Scope.GATE, "issuer": ISSUER, "audience": GATE_AUDIENCE, "subject": GATE_SUBJECT,
+        "claims": {}, "cluster": "", "may_record": True, "jwks_url": "",
+        "jwks": jwks(key), "max_lifetime_seconds": 3600, "enabled": True, "managed": True,
+    })
+    return identity

@@ -58,7 +58,8 @@ def gate_evaluate(request):
         release = gate.record(req, result, identity=request.auth.name)
     log.info("gate.evaluated", extra={
         "source": req["source"], "version": req["version"], "verdict": result["verdict"],
-        "blocking": len(result["blocking"]), "dry_run": req["dry_run"], "break_glass": req["break_glass"],
+        "blocking": len(result["blocking"]), "would_block": len(result["would_block"]), "mode": result["mode"],
+        "dry_run": req["dry_run"], "break_glass": req["break_glass"],
         "identity": request.auth.name,
     })
     body = gate.public(result)
@@ -80,6 +81,23 @@ def gate_pushed(request):
     except CandidateRelease.DoesNotExist:
         return Response({"error": "not_found", "detail": "never evaluated"}, status=status.HTTP_404_NOT_FOUND)
     return Response({"release": gate.release_dict(release)})
+
+
+@api_view(["POST"])
+@authentication_classes([GateIdentityAuthentication])
+@permission_classes([IsGateAuthenticated])
+def gate_check(request):
+    """Any gate identity, dry-run ones included: it records nothing (core.cve.check)."""
+    from core.cve import check
+
+    try:
+        req = check.parse(request.data)
+    except gate.GateInputError as exc:
+        return _bad(exc.detail)
+    result = check.check(req)
+    log.info("gate.checked", extra={"env": req["env"], "verdict": result["verdict"], "items": len(result["items"]),
+                                    "identity": request.auth.name})
+    return Response(result)
 
 
 @api_view(["GET"])

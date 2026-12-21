@@ -12,7 +12,7 @@ from collections import Counter
 
 from django.core.management.base import CommandError
 
-from core.cve import assess, candidates, export, fixes
+from core.cve import assess, candidates, fixes
 from core.cve.classify import LIMIT_DAYS, RULES
 from core.cve.units import SCOPE_FIELDS, ScopeError, build_units
 from core.management.base import KubePostureCommand
@@ -28,19 +28,20 @@ you did not read.
 - "unknown" is always an allowed answer. A yes/no without evidence is not.
 - record_answer stores your drafts as "agent". Set as_person=true only for words the person said \
 in this conversation.
-- decide only after the person has said the decision in this conversation. Run it with dry_run=true \
-first, show the result, then run it with dry_run=false.
+- decide and decide_release record nothing: they give decision entries as YAML for the supply-chain \
+policy repository, where a person opens the pull request and Security reviews it. Use them only for \
+what the person decided in this conversation.
 - The class is a suggestion computed by code; the person decides.
 
 Workflow (prompt `triage`): overview(scope) → units(scope) → for each unit: unit(key), read the \
 advisory, record_answer attack_condition (what an attack needs, with a quote), condition_met_here \
 (is it true in our deployment: check our values and manifests; evidence = repo@commit:path#L), \
 fix_path for third-party images (which upstream release contains the fixed version) → show the \
-person one card per unit → decide → export_exceptions.
+person one card per unit → decide (YAML to paste into the policy repository).
 
 Mirror gate (prompt `gate_triage`): candidates_list(state="blocked") → candidate(id) → triage its blocking \
-units → decide_release (dry run first). An Immediate decision waits for a second person: approvals, \
-then approve. fix_eta tells where a deployed unit's fix is and when it reaches prod.
+units → decide_release (YAML). The band's approvals are given on the policy repository's pull request. \
+fix_eta tells where a deployed unit's fix is and when it reaches prod.
 
 Scope fields: """ + "; ".join(f"{k}: {v}" for k, v in SCOPE_FIELDS.items())
 
@@ -152,44 +153,14 @@ def build_server():
 
     @server.tool()
     def decide_release(release_id: int, keys: list[str] | None = None, status: str = "accepted",
-                       expires: str = "", reason: str = "", dry_run: bool = True) -> str:
-        """Decide a blocked candidate's units (default: every blocking one), scoped to its image
-        repositories. Same rules as decide; the next mirror run then passes."""
-        from core.cve import decisions as dec
-
+                       expires: str = "", reason: str = "") -> str:
+        """Decision entries for a candidate's units (default: every undecided blocking one), as YAML for
+        the policy repository. KubePosture records nothing: the person pastes them in a pull request,
+        Security reviews it, the next sync applies it."""
         try:
-            done = dec.decide(dec.resolve_actor(assess.actor()), keys or candidates.blocking_keys(release_id),
-                              status, expires, reason, release_id=release_id, dry_run=dry_run)
-        except dec.DecisionError as e:
+            return _json(candidates.draft(release_id, keys, status=status, expires=expires, reason=reason))
+        except ValueError as e:
             raise ToolError(str(e)) from e
-        if dry_run:
-            targets = done["targets"]
-            return _json({"dry_run": True, "would_decide": [t.unit_key for t in targets],
-                          "images": sorted({i for t in targets for i in t.images}),
-                          "needs_approval": [t.unit_key for t in targets if dec.required_approvers(t.band) >= 2]})
-        return _json({"decided": [d.unit_key for d in done["made"]],
-                      "needs_approval": [d.unit_key for d in done["made"] if d.needs_approval]})
-
-    @server.tool()
-    def approvals() -> str:
-        """Decisions waiting for a second person's approval."""
-        return _json(candidates.pending_approvals())
-
-    @server.tool()
-    def approve(decision_id: int) -> str:
-        """Approve a pending decision. Only after the person said so in this conversation; the
-        approver must not be the person who decided."""
-        from core.cve import decisions as dec
-        from core.models import UnitDecision
-
-        d = UnitDecision.objects.filter(pk=decision_id).first()
-        if d is None:
-            raise ToolError(f"no decision {decision_id}")
-        try:
-            dec.approve(d, dec.resolve_actor(assess.actor()))
-        except dec.DecisionError as e:
-            raise ToolError(str(e)) from e
-        return _json({"approved": d.id, "unit": d.unit_key, "by": d.approved_by})
 
     @server.tool()
     def draft_stats() -> str:
@@ -211,21 +182,14 @@ def build_server():
             raise ToolError(str(e)) from e
 
     @server.tool()
-    def decide(keys: list[str], status: str, expires: str, reason: str, dry_run: bool = True) -> str:
-        """Record the person's decision for units: status upgrade | accepted | not_affected,
-        expires YYYY-MM-DD within the class limit, reason in plain words. Refuses not_affected
-        unless govulncheck or the person's evidence shows it. dry_run=true only checks."""
+    def decide(keys: list[str], status: str = "accepted", expires: str = "", reason: str = "") -> str:
+        """Decision entries for deployed units, as YAML for the policy repository: status accepted |
+        not_affected (not_affected adds justification and evidence to write), expires YYYY-MM-DD
+        (default: the band's limit), reason in plain words (default TODO). Records nothing."""
         try:
-            return _json(assess.decide(keys, status, expires, reason, dry_run=dry_run))
+            return _json(assess.draft(keys, status, expires, reason))
         except (assess.InputError, ScopeError) as e:
             raise ToolError(str(e)) from e
-
-    @server.tool()
-    def export_exceptions(path: str | None = None, write: bool = False) -> str:
-        """Render every decision in force as an exceptions file. With `path`: also the diff
-        against that file; with write=true, write it there. `skipped`: decisions without a purl,
-        which such a file cannot hold."""
-        return _json(export.export(path, write=write))
 
     @server.tool()
     def rules() -> str:
@@ -247,8 +211,8 @@ def build_server():
             "fixed version, find the upstream release that contains it and record fix_path.\n"
             "4. Show me one short card per unit: id, package, where, class and rule, your answers "
             "with evidence, data gaps, and your proposed decision with an expiry within the limit.\n"
-            "5. Record only the decisions I state, with decide (dry run first).\n"
-            "6. At the end: fix_plan for the scope, and export_exceptions."
+            "5. For the decisions I state, give me the entries with decide, to paste into the policy repository.\n"
+            "6. At the end: fix_plan for the scope."
         )
 
     @server.prompt()
@@ -260,8 +224,8 @@ def build_server():
             "2. For each blocking unit, as in the triage prompt: unit facts, attack_condition, "
             "condition_met_here with evidence, fix_path. Say if a hardening change would lower its band.\n"
             "3. Propose per unit: accept until (within the limit), not_affected, skip the version, or mitigate.\n"
-            "4. Record only what I decide, with decide_release (dry run first). Tell me which decisions need "
-            "a second approver."
+            "4. For what I decide, give me the entries with decide_release, to paste into the policy repository; "
+            "the band's approvals are on that pull request."
         )
 
     return server

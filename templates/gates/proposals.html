@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% load help_tags %}
+
+{% block title %}Proposals — KubePosture{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumb" aria-label="breadcrumbs">
+  <li class="breadcrumb-item"><a href="{% url 'gates-candidates' %}">Gates</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Proposals</li>
+</ol>
+{% endblock %}
+
+{% block content %}
+{% help "Proposals" %}
+  <p class="mb-0">What waits for a person's decision in the policy repository. With write access KubePosture opens these
+  as pull requests itself (<code>propose_policy</code>); otherwise paste them.</p>
+{% endhelp %}
+{% include "gates/_policy.html" with tab="proposals" %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Findings that would block a release</h3></div>
+  <div class="card-body">
+    {% for b in blocking %}
+    <div class="mb-3">
+      <div class="d-flex align-items-center mb-1"><code class="me-2">{{ b.path|default:b.component }}</code>
+        <button type="button" class="btn btn-sm btn-outline-primary py-0" data-copy="{{ b.yaml }}" data-copied-text="Copied">Copy</button></div>
+      <pre class="mb-0">{{ b.yaml }}</pre>
+    </div>
+    {% empty %}
+    <p class="text-muted mb-0">No undecided finding blocks a listed component's release.</p>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Decisions expiring within a week</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Unit</th><th>Band</th><th>Expires</th><th>File</th></tr></thead>
+      <tbody>
+        {% for d in expiring %}
+        <tr><td class="font-monospace small">{{ d.unit_key }}</td><td>{{ d.band }}</td><td>{{ d.expires }}</td><td class="small font-monospace">{{ d.source_path }}</td></tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-muted">Nothing expires this week.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

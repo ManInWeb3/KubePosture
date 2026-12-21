@@ -19,6 +19,7 @@ Exit codes: 0 committed, 1 import aborted, 2 usage / configuration.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import secrets
@@ -32,12 +33,12 @@ from . import IMPORTER_VERSION
 from .bundle import BundleMeta, BundleWriter
 from .coverage import compute_coverage, log_lines, manifest_extra, read_threshold
 from .http import HTTP_RETRY_BASE_DELAY, HTTP_TIMEOUT_DEFAULT, HttpClient
-from .kinds import INVENTORY_ITEM_KINDS, INVENTORY_KIND, SCAN_KINDS
+from .kinds import GITOPS_ITEM_KINDS, INVENTORY_ITEM_KINDS, INVENTORY_KIND, SCAN_KINDS
 from .pending import check_pending, clear_pending
 from .relevance import apply_relevance_filter
 from .snapshot_index import build_index
 from .sources.folder import collect_from_folder
-from .trim import derive_cluster_meta, trim_manifest
+from .trim import derive_cluster_meta, trim_gitops, trim_manifest
 from .upload import ImportInterrupted, run_upload_plan
 
 UPLOAD_DEADLINE_DEFAULT = 600  # < kubeposture-import activeDeadlineSeconds (900)
@@ -107,6 +108,12 @@ def parse_args(argv: list[str] | None = None, env=None) -> argparse.Namespace:
              "(default: filter; env KUBEPOSTURE_RELEVANCE_FILTER=false also disables).",
     )
     parser.add_argument(
+        "--no-learn-gitops", action="store_true",
+        help="Do not list Argo CD Applications / Flux HelmReleases, HelmRepositories and "
+             "OCIRepositories (default: list them and ship them, trimmed, in the inventory; "
+             "env KUBEPOSTURE_LEARN_GITOPS=false also disables).",
+    )
+    parser.add_argument(
         "--coverage-min-ratio", type=float, default=None,
         help="Coverage ratio below which a WARNING is printed (default 0.9; "
              "env KUBEPOSTURE_COVERAGE_MIN_RATIO). Never affects the exit code.",
@@ -128,6 +135,7 @@ def parse_args(argv: list[str] | None = None, env=None) -> argparse.Namespace:
         _err("KUBEPOSTURE_HTTP_RETRY_BASE_DELAY is not a number; using the default")
         args.http_retry_base_delay = HTTP_RETRY_BASE_DELAY
     args.relevance_filter = (not args.no_relevance_filter) and _env_bool(env, "KUBEPOSTURE_RELEVANCE_FILTER", True)
+    args.learn_gitops = (not args.no_learn_gitops) and _env_bool(env, "KUBEPOSTURE_LEARN_GITOPS", True)
     args.coverage_threshold = (
         args.coverage_min_ratio if args.coverage_min_ratio is not None else read_threshold(env, warn=_err)
     )
@@ -187,10 +195,19 @@ def build_bundles(
     summary["deployed_digests"] = len(idx.deployed_digests)
     summary["controllers"] = len(idx.controllers)
 
+    # GitOps objects (learn.gitops) ride in the inventory envelope; they
+    # are always relevant. A kind absent from by_kind was not listed.
+    gitops = {k: len(by_kind[k]) for k in sorted(GITOPS_ITEM_KINDS) if k in by_kind}
+    for kind, count in gitops.items():
+        out(f"gitops kind={kind} count={count}")
+    if gitops:
+        summary["gitops"] = gitops
+
     bundles: list[BundleMeta] = []
     try:
-        inventory_items = (
-            trim_manifest(it) for k in sorted(INVENTORY_ITEM_KINDS) for it in (by_kind.get(k) or [])
+        inventory_items = itertools.chain(
+            (trim_manifest(it) for k in sorted(INVENTORY_ITEM_KINDS) for it in (by_kind.get(k) or [])),
+            (trim_gitops(it) for k in sorted(GITOPS_ITEM_KINDS) for it in (by_kind.get(k) or [])),
         )
         with BundleWriter(cluster=cluster, import_id=import_id, kind=INVENTORY_KIND, tmp_dir=tmp_dir) as w:
             w.write_inventory_envelope(cluster_meta, inventory_items)
@@ -219,7 +236,8 @@ def run_cycle(*, args: argparse.Namespace, by_kind: dict, out=print, err=_err) -
     out(f"\n== import_id={import_id} ==")
     started = time.monotonic()
     summary: dict = {"import_id": import_id, "cluster": args.cluster_name,
-                     "importer_version": IMPORTER_VERSION, "relevance_filter": args.relevance_filter}
+                     "importer_version": IMPORTER_VERSION, "relevance_filter": args.relevance_filter,
+                     "learn_gitops": args.learn_gitops}
     try:
         bundles, built = build_bundles(
             cluster=args.cluster_name, import_id=import_id, by_kind=by_kind, tmp_dir=args.tmp_dir,
@@ -312,7 +330,7 @@ def _run(args: argparse.Namespace) -> tuple[int, object | None]:
             _err(f"error: --from-folder path is not a directory: {root}")
             return 2, None
         print(f"Reading captured cluster from {root}")
-        by_kind = collect_from_folder(root)
+        by_kind = collect_from_folder(root, learn_gitops=args.learn_gitops)
     else:
         from .sources.kube import InventoryListError, collect_from_kube_api, load_kube_config
         print("Loading kube-api config...")
@@ -323,7 +341,7 @@ def _run(args: argparse.Namespace) -> tuple[int, object | None]:
             return 2, None
         print("Listing from kube-api...")
         try:
-            by_kind = collect_from_kube_api(client_module)
+            by_kind = collect_from_kube_api(client_module, learn_gitops=args.learn_gitops)
         except InventoryListError as e:
             # A partial inventory must never be sent (the server treats a
             # committed inventory as complete); fail before any upload.

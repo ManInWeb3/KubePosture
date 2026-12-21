@@ -100,6 +100,9 @@ class _InventoryStaging:
     # so the worker can log a WARNING.
     unknown_kind_skipped: int = 0
 
+    # Argo CD / Flux objects the importer sends with `learn.gitops` (core.learning).
+    gitops: list[dict] = field(default_factory=list)
+
 
 # ── Helpers --------------------------------------------------------
 
@@ -525,6 +528,11 @@ _DISPATCH = {
     "Service": _ingest_service,
     "Ingress": _ingest_ingress,
     "NetworkPolicy": _ingest_networkpolicy,
+    # Chart sources, for learning only (core.learning); they make no workload.
+    "Application": lambda item, st: st.gitops.append(item),
+    "HelmRelease": lambda item, st: st.gitops.append(item),
+    "HelmRepository": lambda item, st: st.gitops.append(item),
+    "OCIRepository": lambda item, st: st.gitops.append(item),
 }
 
 

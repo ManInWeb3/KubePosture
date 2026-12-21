@@ -27,6 +27,11 @@
           "default": true,
           "type": "boolean"
         },
+        "needsPolicyRepo": {
+          "default": false,
+          "description": "Rendered only when supplyChainPolicy.repo is set.",
+          "type": "boolean"
+        },
         "resources": {
           "$ref": "#/definitions/resources",
           "required": []
@@ -299,6 +304,10 @@
           "$ref": "#/definitions/cronJob",
           "required": []
         },
+        "proposePolicy": {
+          "$ref": "#/definitions/cronJob",
+          "required": []
+        },
         "pruneSnapshots": {
           "$ref": "#/definitions/cronJob",
           "required": []
@@ -316,6 +325,10 @@
           "required": []
         },
         "snapshotCapture": {
+          "$ref": "#/definitions/cronJob",
+          "required": []
+        },
+        "syncPolicy": {
           "$ref": "#/definitions/cronJob",
           "required": []
         }
@@ -805,6 +818,42 @@
       "title": "setupJob",
       "type": "object"
     },
+    "supplyChainPolicy": {
+      "additionalProperties": false,
+      "description": "The supply-chain policy repository: the release rule (mode, allowed\nsources, accepted findings, quarantine profiles), synced by the\nsyncPolicy CronJob; proposals opened by proposePolicy.\ndocs/supply-chain-policy.md.",
+      "properties": {
+        "apiUrl": {
+          "default": "https://api.github.com",
+          "description": "GitHub API base URL (GitHub Enterprise Server: `https://\u003chost\u003e/api/v3`).",
+          "pattern": "^https://",
+          "title": "apiUrl",
+          "type": "string"
+        },
+        "existingSecret": {
+          "default": "",
+          "description": "A Secret holding a GitHub App (`app-id`, `installation-id`,\n`private-key`) or a fine-grained token (`token`), scoped to that one\nrepository: read, and Contents + Pull requests write for proposals.\nMounted as files on the web pods and the CronJobs.",
+          "title": "existingSecret",
+          "type": "string"
+        },
+        "ref": {
+          "default": "main",
+          "description": "The branch read and proposed to.",
+          "minLength": 1,
+          "title": "ref",
+          "type": "string"
+        },
+        "repo": {
+          "default": "",
+          "description": "`https://github.com/\u003corg\u003e/\u003crepo\u003e`; empty = no repository, the gate stays in learning mode.",
+          "pattern": "^(https://[^/@\\s]+/[^/\\s]+/[^/\\s]+)?$",
+          "title": "repo",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "title": "supplyChainPolicy",
+      "type": "object"
+    },
     "tmp": {
       "additionalProperties": false,
       "description": "Scratch space (/tmp) for every pod: bundle spooling on the web pods,\ndownloaded feeds in the enrichment jobs. Disk-backed emptyDir; the\nlimit evicts a runaway pod instead of filling the node's disk.",
@@ -1120,6 +1169,7 @@
     "podDisruptionBudget",
     "zoneSpread",
     "networkPolicy",
+    "supplyChainPolicy",
     "worker",
     "migration",
     "adminUser",

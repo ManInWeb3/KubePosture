@@ -11,12 +11,13 @@
 
 {% block content %}
 {% help "Candidate release" %}
-  <p>One release as the mirror gate judged it. <strong>Units</strong> lists the blocking ones and those a
-  decision already covers. A decision here applies to the vulnerability in that package on this release's
-  image repositories, across versions, until it expires. An Immediate decision needs a second person's approval.</p>
+  <p>One release as the gate judged it. <strong>Units</strong> lists the blocking ones and those a
+  decision already covers. Decisions live in the policy repository: paste the entries below into the
+  component's file in a pull request, write each <code>reason</code> and <code>owner</code>, and the next sync applies them.</p>
   <p class="mb-0">Instead of accepting: skip the version (do nothing; a later release may fix it) or mitigate
   (a hardening change lowers the band; the next mirror run re-scores it).</p>
 {% endhelp %}
+{% include "gates/_policy.html" with tab="candidates" %}
 
 <div class="card mb-3">
   <div class="card-body">
@@ -52,16 +53,14 @@
   </div>
 </div>
 
-<form method="post" class="card">
-  {% csrf_token %}
+<div class="card mb-3">
   <div class="card-header"><h3 class="card-title">Units</h3></div>
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
-      <thead><tr><th></th><th>Unit</th><th>Severity</th><th>Band</th><th>Reasons</th><th>Fixed in</th><th>Decision</th></tr></thead>
+      <thead><tr><th>Unit</th><th>Severity</th><th>Band</th><th>Reasons</th><th>Fixed in</th><th>Decision</th></tr></thead>
       <tbody>
         {% for u in c.units %}
         <tr>
-          <td>{% if u.blocking and can_decide %}<input type="checkbox" class="form-check-input" name="units" value="{{ u.unit }}">{% endif %}</td>
           <td class="font-monospace small">{{ u.unit }}{% if u.origin == "osv" %} <span class="badge bg-azure-lt text-azure">OSV re-match</span>{% endif %}</td>
           <td>{{ u.severity }}</td>
           <td>{% if u.blocking %}<span class="badge bg-red-lt text-red">{{ u.band }}</span>{% else %}{{ u.band }}{% endif %}</td>
@@ -70,30 +69,25 @@
           <td class="small">
             {% if u.decision %}{{ u.decision.status }} until {{ u.decision.expires }}{% endif %}
             {% if u.needs_renewal %}{{ u.needs_renewal.status }} at {{ u.needs_renewal.band }}: decide again at {{ u.band }}{% endif %}
-            {% if u.pending_approval %}
-              pending approval ({{ u.pending_approval.by }})
-              {% if can_decide %}
-              <button class="btn btn-sm btn-outline-primary py-0 ms-1" formaction="{% url 'gates-decision-approve' u.pending_approval.id %}" name="next" value="{{ request.path }}" formnovalidate>Approve</button>
-              {% endif %}
-            {% endif %}
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="7" class="text-muted">Nothing blocks this release.</td></tr>
+        <tr><td colspan="6" class="text-muted">Nothing blocks this release.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  {% if can_decide and c.units %}
-  <div class="card-body border-top">
-    <div class="row g-2 align-items-end">
-      <div class="col-md-2"><label class="form-label">Status</label>
-        <select name="status" class="form-select">{% for s in statuses %}<option value="{{ s }}"{% if s == "accepted" %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
-      <div class="col-md-2"><label class="form-label">Expires</label><input type="date" name="expires" class="form-control" required></div>
-      <div class="col-md-6"><label class="form-label">Reason</label><input type="text" name="reason" class="form-control" required></div>
-      <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">Decide selected</button></div>
-    </div>
+</div>
+
+{% if paste.yaml %}
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Paste-ready decisions</h3>
+    <div class="card-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-copy="{{ paste.yaml }}" data-copied-text="Copied">Copy</button></div>
   </div>
-  {% endif %}
-</form>
+  <div class="card-body">
+    <p class="small text-muted">{% if paste.path %}Into <code>{{ paste.path }}</code>{% else %}Into the component file of this release (none lists its source yet){% endif %}{% if paste.repo_url %} of <a href="{{ paste.repo_url }}" rel="noopener noreferrer">the policy repository</a>{% endif %}, by pull request. <code>reason: TODO</code> fails the repository's check in enforce mode until a person writes it.</p>
+    <pre class="mb-0">{{ paste.yaml }}</pre>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

@@ -7,5 +7,6 @@ urlpatterns = [
     path("gate/config", views_gate.gate_config),
     path("gate/evaluate/", views_gate.gate_evaluate),
     path("gate/pushed/", views_gate.gate_pushed),
+    path("gate/check/", views_gate.gate_check),
     path("gate/report/", views_gate.gate_report),
 ]

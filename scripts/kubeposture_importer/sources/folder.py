@@ -6,7 +6,7 @@ import gzip
 import json
 from pathlib import Path
 
-from ..kinds import FROM_FOLDER_KUBEAPI, FROM_FOLDER_KYVERNO, FROM_FOLDER_TRIVY
+from ..kinds import FROM_FOLDER_GITOPS, FROM_FOLDER_KUBEAPI, FROM_FOLDER_KYVERNO, FROM_FOLDER_TRIVY
 
 
 def _read_json(path: Path):
@@ -23,10 +23,13 @@ def _find(directory: Path, fname: str) -> Path | None:
     return None
 
 
-def collect_from_folder(root: Path) -> dict:
+def collect_from_folder(root: Path, *, learn_gitops: bool = True) -> dict:
     """Read a captured kubectl-dump tree. A file may be a `*List`
     wrapper, a bare list, or a single object. A missing file leaves its
-    kind ABSENT (CRD not captured); an empty `items` yields `[]`."""
+    kind ABSENT (CRD not captured); an empty `items` yields `[]`.
+    GitOps objects (`gitops/applications.json`, `helmreleases.json`,
+    `helmrepositories.json`, `ocirepositories.json`) are read only with
+    `learn_gitops`."""
     out: dict[str, list[dict]] = {}
 
     def _read(rel_dir: str, mapping: dict[str, str]):
@@ -51,6 +54,8 @@ def collect_from_folder(root: Path) -> dict:
     _read("kubeapi", FROM_FOLDER_KUBEAPI)
     _read("trivy", FROM_FOLDER_TRIVY)
     _read("kyverno", FROM_FOLDER_KYVERNO)
+    if learn_gitops:
+        _read("gitops", FROM_FOLDER_GITOPS)
 
     ver_path = _find(root / "kubeapi", "version.json")
     if ver_path is not None:

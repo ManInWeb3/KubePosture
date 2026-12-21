@@ -20,3 +20,15 @@ decisions:
     out_of_band: 1
     scheduled: 1
     defer: 1
+# Quarantine: a new digest waits its profile's cooldown, counted from KubePosture's first sighting.
+# A component file picks one with `profile:`; without it, default_profile.
+default_profile: third-party
+profiles:
+  third-party:
+    cooldown_days: 3
+    allowed_in: []          # environments where a quarantined digest may still be deployed
+    require_digest: true    # gate/check answers a reference without @sha256: `unpinned`
+  internal:
+    cooldown_days: 0
+    allowed_in: []
+    require_digest: true

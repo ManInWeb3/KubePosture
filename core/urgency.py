@@ -23,7 +23,10 @@ from core.signals import (
 
 # Bump whenever score() changes what it returns: every gate verdict carries it, so a
 # verdict that changed with the scorer can be told apart from one that changed with the data.
-SCORER_VERSION = "urgency-v1"
+SCORER_VERSION = "urgency-v2"
+
+# The allowPrivilegeEscalation signals (unset = the Kubernetes default).
+ALLOW_PRIV_ESC_SIGNALS = frozenset({"kyverno:disallow-privilege-escalation", "ksv:KSV-0001"})
 
 
 @dataclass(frozen=True)
@@ -109,7 +112,11 @@ def score(finding: Finding) -> PriorityResult:
 
     has_host_escape = bool(signal_ids & HOST_ESCAPE_SIGNALS)
     has_rbac_elevation = bool(signal_ids & RBAC_ELEVATION_SIGNALS)
-    has_priv_escalation = bool(signal_ids & PRIV_ESCALATION_SIGNALS)
+    # allowPrivilegeEscalation unset is the Kubernetes default, so on its
+    # own it marks nearly every workload: it counts only with exposure.
+    # Other privilege-escalation signals (risky capabilities) count alone.
+    has_priv_escalation = bool((signal_ids & PRIV_ESCALATION_SIGNALS) - ALLOW_PRIV_ESC_SIGNALS) \
+        or (is_exposed and bool(signal_ids & ALLOW_PRIV_ESC_SIGNALS))
     has_escalation = has_host_escape or has_rbac_elevation or has_priv_escalation
 
     # Highest band — Immediate

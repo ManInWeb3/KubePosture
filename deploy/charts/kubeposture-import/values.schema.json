@@ -206,6 +206,23 @@
       "title": "kubepostureUrl",
       "type": "string"
     },
+    "learn": {
+      "additionalProperties": false,
+      "description": "Learn which Helm chart each workload came from: list Argo CD\nApplications and Flux HelmReleases / HelmRepositories / OCIRepositories\n(read-only get/list in the ClusterRole) and ship their chart, repo and\nrevision fields in the inventory. Helm values never leave the cluster.\nA cluster without these CRDs just sends none.",
+      "properties": {
+        "gitops": {
+          "default": true,
+          "description": "false: no RBAC rules, the importer runs with --no-learn-gitops.",
+          "title": "gitops",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "gitops"
+      ],
+      "title": "learn",
+      "type": "object"
+    },
     "logLevel": {
       "default": "info",
       "description": "Importer log verbosity: info | debug (debug lists unmatched digests\nand every deployed digest with its source — useful once, noisy always).",
@@ -359,6 +376,7 @@
     "kubepostureUrl",
     "projectedToken",
     "import",
+    "learn",
     "initialRun",
     "relevanceFilter",
     "coverage",
