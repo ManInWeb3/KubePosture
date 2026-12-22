@@ -8,6 +8,9 @@ The policy repository's workflow, a workload identity of scope policy:
   the one in force (core.proposals.for_commit); the workflow opens, updates and closes them.
 
 Refused (409) while KubePosture pulls the repository itself: one writer of the policy.
+
+No exception's text reaches a response: the validators return what is wrong, and a refused
+commit is answered with the reason recorded on the policy state.
 """
 from __future__ import annotations
 
@@ -55,31 +58,43 @@ def _origin(request) -> str:
     return ""
 
 
+_BAD_SHA = "sha: a full commit id (40 or 64 hex characters)"
+_BAD_FILES = "files: an object {path: text}"
+
+
 def _sha(value) -> str:
+    """The commit id, lowercased; '' when it is not a full one."""
     sha = value.strip().lower() if isinstance(value, str) else ""
-    if not _SHA.match(sha):
-        raise ValueError("sha: a full commit id (40 or 64 hex characters)")
-    return sha
+    return sha if _SHA.match(sha) else ""
 
 
-def _files(value) -> dict[str, bytes]:
+def _files(value) -> tuple[dict[str, bytes], str]:
+    """The pushed files and '', or {} and what is wrong."""
     if not isinstance(value, dict):
-        raise ValueError("files: an object {path: text}")
+        return {}, _BAD_FILES
     if len(value) > pf.MAX_FILES + 3:
-        raise ValueError(f"files: more than {pf.MAX_FILES} components")
+        return {}, f"files: more than {pf.MAX_FILES} components"
     out = {}
     for path, text in value.items():
         if not isinstance(path, str) or not isinstance(text, str):
-            raise ValueError("files: an object {path: text}")
+            return {}, _BAD_FILES
         if not policy.is_policy_file(path):
-            raise ValueError(f"files: {path!r} is not a policy file (policy.yaml, global.yaml, components/)")
+            return {}, f"files: {path!r} is not a policy file (policy.yaml, global.yaml, components/)"
         data = text.encode("utf-8")
-        try:
-            pr._check_file(path, data)
-        except pr.PolicyRepoError as exc:
-            raise ValueError(f"files: {exc}") from None
+        problem = pr.file_problem(path, data)
+        if problem:
+            return {}, f"files: {problem}"
         out[path] = data
-    return out
+    return out, ""
+
+
+def _not_in_force(sha: str) -> Response:
+    state = policy.state()
+    synced = state.sha if state else ""
+    if not synced:
+        return _error(status.HTTP_409_CONFLICT, "not_in_force", "no commit received yet: push the policy first", sha="")
+    return _error(status.HTTP_409_CONFLICT, "not_in_force",
+                  f"{sha[:12]} is not the commit in force ({synced[:12]}): push it first", sha=synced)
 
 
 @api_view(["POST"])
@@ -102,16 +117,18 @@ def policy_snapshot(request):
     if why:
         return _error(status.HTTP_403_FORBIDDEN, "forbidden", why)
     body = request.data if isinstance(request.data, dict) else {}
-    try:
-        sha = _sha(body.get("sha"))
-        files = _files(body.get("files"))
-    except ValueError as exc:
-        return _error(status.HTTP_400_BAD_REQUEST, "bad_request", str(exc))
+    sha = _sha(body.get("sha"))
+    if not sha:
+        return _error(status.HTTP_400_BAD_REQUEST, "bad_request", _BAD_SHA)
+    files, problem = _files(body.get("files"))
+    if problem:
+        return _error(status.HTTP_400_BAD_REQUEST, "bad_request", problem)
     try:
         out = policy.apply_pushed(files, sha)
-    except policy.SyncError as exc:
-        log.warning("policy.push_refused", extra={"sha": sha, "identity": request.auth.name, "reason": str(exc)[:500]})
-        return _error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid", str(exc))
+    except policy.SyncError:
+        reason = policy.last_error()  # recorded by apply_pushed, as the Gates page shows it
+        log.warning("policy.push_refused", extra={"sha": sha, "identity": request.auth.name, "reason": reason[:500]})
+        return _error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid", reason)
     log.info("policy.pushed", extra={"sha": sha, "mode": out["mode"], "components": out["components"],
                                      "identity": request.auth.name})
     return Response(out)
@@ -128,13 +145,12 @@ def policy_proposals(request):
     if why:
         return _error(status.HTTP_403_FORBIDDEN, "forbidden", why)
     body = request.data if isinstance(request.data, dict) else {}
-    try:
-        sha = _sha(body.get("sha"))
-    except ValueError as exc:
-        return _error(status.HTTP_400_BAD_REQUEST, "bad_request", str(exc))
+    sha = _sha(body.get("sha"))
+    if not sha:
+        return _error(status.HTTP_400_BAD_REQUEST, "bad_request", _BAD_SHA)
     try:
         out = proposals.for_commit(sha)
-    except proposals.NotSynced as exc:
-        return _error(status.HTTP_409_CONFLICT, "not_in_force", str(exc), sha=exc.synced)
+    except proposals.NotSynced:
+        return _not_in_force(sha)
     log.info("policy.proposals", extra={"sha": sha, "proposals": len(out["proposals"]), "identity": request.auth.name})
     return Response(out)

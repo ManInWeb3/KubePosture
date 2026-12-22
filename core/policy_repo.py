@@ -208,20 +208,36 @@ def parse_repo_url(url: str) -> tuple[str, str]:
 # ── Checks shared by both implementations ───────────────────────
 
 
-def _check_path(path) -> None:
+def path_problem(path) -> str:
+    """What is wrong with a path in the repository; '' when nothing."""
     if (not isinstance(path, str) or not path or path.startswith("/") or "\\" in path or "\0" in path
             or any(part in ("", ".", "..") for part in path.split("/"))):
-        raise PolicyRepoError(f"path {path!r}: must be relative, without '..', '.' or empty segments")
+        return f"path {path!r}: must be relative, without '..', '.' or empty segments"
+    return ""
+
+
+def file_problem(path, content) -> str:
+    """What is wrong with a file to write (content None: a deletion); '' when nothing."""
+    problem = path_problem(path)
+    if problem or content is None:
+        return problem
+    if not isinstance(content, bytes):
+        return f"{path}: content must be bytes"
+    if len(content) > MAX_BLOB_BYTES:
+        return f"{path}: {len(content)} bytes, over the {MAX_BLOB_BYTES}-byte limit"
+    return ""
+
+
+def _check_path(path) -> None:
+    problem = path_problem(path)
+    if problem:
+        raise PolicyRepoError(problem)
 
 
 def _check_file(path, content) -> None:
-    _check_path(path)
-    if content is None:
-        return
-    if not isinstance(content, bytes):
-        raise PolicyRepoError(f"{path}: content must be bytes")
-    if len(content) > MAX_BLOB_BYTES:
-        raise PolicyRepoError(f"{path}: {len(content)} bytes, over the {MAX_BLOB_BYTES}-byte limit")
+    problem = file_problem(path, content)
+    if problem:
+        raise PolicyRepoError(problem)
 
 
 def _check_branch(branch, ref: str) -> None:

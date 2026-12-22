@@ -68,6 +68,12 @@ def state() -> PolicyState | None:
     return PolicyState.objects.filter(pk=1).first()
 
 
+def last_error() -> str:
+    """Why the last commit was refused, as recorded on the state ('' when it was applied)."""
+    row = state()
+    return row.error if row else ""
+
+
 def _state_row() -> PolicyState:
     row, _ = PolicyState.objects.get_or_create(pk=1)
     return row

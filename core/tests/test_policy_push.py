@@ -77,6 +77,7 @@ def test_a_refused_commit_keeps_the_previous_policy(client, identity, key):
     assert r.status_code == 422 and "gate.mode" in r.json()["detail"]
     state = policy.state()
     assert state.sha == SHA and state.files == _files() and "gate.mode" in state.error
+    assert r.json()["detail"] == state.error == policy.last_error()   # the recorded reason, not an exception's text
 
 
 def test_no_policy_file_is_an_empty_repository(client, identity, key):
@@ -195,6 +196,7 @@ def test_proposals_of_the_commit_in_force(client, identity, key):
     assert _push(client, key).status_code == 200
     r = _proposals(client, key, sha=SHA2)
     assert r.status_code == 409 and r.json()["sha"] == SHA
+    assert r.json()["detail"] == f"{SHA2[:12]} is not the commit in force ({SHA[:12]}): push it first"
     _learn("api", "image", "ghcr.io/up/api")                              # listed already
     _learn("vector", "image", "docker.io/timberio/vector")
     r = _proposals(client, key)
