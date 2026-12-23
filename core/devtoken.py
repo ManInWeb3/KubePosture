@@ -53,6 +53,7 @@ def trust(key, name: str = "dev-ingest", cluster: str | None = None):
 
 GATE_AUDIENCE = "kubeposture-gate"
 GATE_SUBJECT = "dev-gate"
+POLICY_SUBJECT = "dev-policy"
 
 
 def trust_gate(key, name: str = "dev-gate"):
@@ -62,6 +63,18 @@ def trust_gate(key, name: str = "dev-gate"):
     identity, _ = TrustedIdentity.objects.update_or_create(name=name, defaults={
         "scope": TrustedIdentity.Scope.GATE, "issuer": ISSUER, "audience": GATE_AUDIENCE, "subject": GATE_SUBJECT,
         "claims": {}, "cluster": "", "may_record": True, "jwks_url": "",
+        "jwks": jwks(key), "max_lifetime_seconds": 3600, "enabled": True, "managed": True,
+    })
+    return identity
+
+
+def trust_policy(key, name: str = "dev-policy"):
+    """A policy identity that may push (like the policy repository's workflow on main), for local runs."""
+    from core.models import TrustedIdentity
+
+    identity, _ = TrustedIdentity.objects.update_or_create(name=name, defaults={
+        "scope": TrustedIdentity.Scope.POLICY, "issuer": ISSUER, "audience": GATE_AUDIENCE,
+        "subject": POLICY_SUBJECT, "claims": {}, "cluster": "", "may_record": True, "jwks_url": "",
         "jwks": jwks(key), "max_lifetime_seconds": 3600, "enabled": True, "managed": True,
     })
     return identity

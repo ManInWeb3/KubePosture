@@ -1,10 +1,15 @@
 """The supply-chain policy in force: synced from the repository, read by the gate.
 
-`sync()` reads the configured repository (core.policy_repo), checks it with the same
-rules as the repository's own CI (core.policy_file), and replaces in one transaction
-the decisions of source `git`, the components with their allowed sources and
-quarantine entries, and the policy state. A repository that fails keeps the previous
-state. No repository configured, or an empty one: learning mode, nothing listed.
+Two ways in, one at a time:
+- push (no credentials): the repository's workflow sends each commit's policy files,
+  `apply_pushed()` (POST /api/v1/gate/policy/snapshot/);
+- pull (`POLICY_REPO_CREDENTIALS_DIR`): `sync()` reads the configured repository
+  (core.policy_repo).
+Either checks the files with the same rules as the repository's own CI (core.policy_file),
+and replaces in one transaction the decisions of source `git`, the components with their
+allowed sources and quarantine entries, the policy state and the files kept for proposals.
+Files that fail keep the previous state. Nothing received, or an empty repository:
+learning mode, nothing listed.
 
 `current()` is what one gate request reads, once. docs/supply-chain-policy.md.
 """
@@ -34,8 +39,39 @@ def configured() -> bool:
     return bool(getattr(settings, "POLICY_REPO_URL", ""))
 
 
+def pulls() -> bool:
+    """KubePosture reads the repository itself: a URL and a credential. Otherwise pushes are taken."""
+    return configured() and bool(getattr(settings, "POLICY_REPO_CREDENTIALS_DIR", "").strip())
+
+
+def is_policy_file(path: str) -> bool:
+    """The files core.policy_file reads (and the misnamed ones it refuses): what is kept and pushed."""
+    return path in ("policy.yaml", "policy.yml", "global.yaml", "global.yml") or (
+        path.startswith("components/") and path not in _KEEP)
+
+
+_KEEP = frozenset({"components/.gitkeep", "components/.keep"})
+
+
+def _texts(files: dict[str, bytes]) -> dict[str, str]:
+    out = {}
+    for path, content in sorted(files.items()):
+        if is_policy_file(path):
+            try:
+                out[path] = content.decode("utf-8")
+            except UnicodeDecodeError:
+                raise SyncError(f"{path}: not UTF-8 text") from None
+    return out
+
+
 def state() -> PolicyState | None:
     return PolicyState.objects.filter(pk=1).first()
+
+
+def last_error() -> str:
+    """Why the last commit was refused, as recorded on the state ('' when it was applied)."""
+    row = state()
+    return row.error if row else ""
 
 
 def _state_row() -> PolicyState:
@@ -83,8 +119,9 @@ def _decision_rows(tree: pf.PolicyTree, sha: str) -> tuple[list[UnitDecision], l
     return rows, skipped
 
 
-def apply(tree: pf.PolicyTree, sha: str, *, now: datetime | None = None) -> dict:
-    """Replace the synced state with `tree` at commit `sha`, in one transaction. → counts."""
+def apply(tree: pf.PolicyTree, sha: str, *, now: datetime | None = None, files: dict[str, str] | None = None) -> dict:
+    """Replace the synced state with `tree` at commit `sha`, in one transaction. → counts.
+    `files`: the policy files as text, kept for proposals (None: kept as they were)."""
     now = now or timezone.now()
     p = tree.policy
     decisions, skipped = _decision_rows(tree, sha)
@@ -112,20 +149,22 @@ def apply(tree: pf.PolicyTree, sha: str, *, now: datetime | None = None) -> dict
         row.default_profile, row.empty = p.default_profile, False
         row.synced_at = row.checked_at = now
         row.error = ""
+        if files is not None:
+            row.files = files
         row.save()
     return {"sha": sha, "mode": p.mode, "components": len(tree.components), "decisions": len(decisions),
             "sources": len(sources), "entries": len(entries), "skipped": skipped}
 
 
-def apply_empty(*, now: datetime | None = None) -> dict:
-    """An empty repository: learning, nothing listed, no decision from git."""
+def apply_empty(*, now: datetime | None = None, sha: str = "") -> dict:
+    """An empty repository (or a commit with no policy file): learning, nothing listed, no decision from git."""
     now = now or timezone.now()
     defaults = _defaults()
     with transaction.atomic():
         UnitDecision.objects.filter(source=UnitDecision.Source.GIT).delete()
         PolicyComponent.objects.all().delete()
         row = _state_row()
-        row.sha, row.mode, row.gate, row.empty = "", LEARNING, {}, True
+        row.sha, row.mode, row.gate, row.empty, row.files = sha, LEARNING, {}, True, {}
         row.onboarding_max_days, row.max_days, row.approvals = (
             defaults.onboarding_max_days, dict(defaults.max_days), dict(defaults.approvals))
         row.profiles = {n: _profile_dict(prof) for n, prof in defaults.profiles.items()}
@@ -133,7 +172,7 @@ def apply_empty(*, now: datetime | None = None) -> dict:
         row.synced_at = row.checked_at = now
         row.error = ""
         row.save()
-    return {"sha": "", "mode": LEARNING, "components": 0, "decisions": 0, "sources": 0, "entries": 0,
+    return {"sha": sha, "mode": LEARNING, "components": 0, "decisions": 0, "sources": 0, "entries": 0,
             "skipped": [], "empty": True}
 
 
@@ -159,16 +198,39 @@ def sync(repo=None, *, today: date | None = None, now: datetime | None = None) -
         snap = repo.read()
     except policy_repo.PolicyRepoError as exc:
         raise _failed(f"policy repository: {exc}", now) from None
+    return _apply_files(snap.files, snap.sha, today=today, now=now)
+
+
+def apply_pushed(files: dict[str, bytes], sha: str, *, today: date | None = None,
+                 now: datetime | None = None) -> dict:
+    """Policy files a workflow of the repository sent for commit `sha`. Raises SyncError (previous state kept)."""
+    now = now or timezone.now()
+    today = today or timezone.localdate()
+    if not any(is_policy_file(p) for p in files):
+        return apply_empty(now=now, sha=sha)
+    return _apply_files(files, sha, today=today, now=now)
+
+
+def _apply_files(files: dict[str, bytes], sha: str, *, today: date, now: datetime) -> dict:
+    from core import policy_repo
+
+    try:
+        texts = _texts(files)
+    except SyncError as exc:
+        raise _failed(f"{sha[:12]}: {exc}", now) from None
     with tempfile.TemporaryDirectory(prefix="kp-policy-") as tmp:
-        snap.write_to(tmp)
+        try:
+            policy_repo.Snapshot(sha, {p: files[p] for p in texts}).write_to(tmp)
+        except policy_repo.PolicyRepoError as exc:
+            raise _failed(f"{sha[:12]}: {exc}", now) from None
         try:
             tree = pf.load_tree(tmp)
         except pf.PolicyFileError as exc:
-            raise _failed(f"{snap.sha[:12]}: " + "; ".join(exc.problems), now) from None
+            raise _failed(f"{sha[:12]}: " + "; ".join(exc.problems), now) from None
     report = pf.check(tree, today=today)
     if report.errors:
-        raise _failed(f"{snap.sha[:12]}: " + "; ".join(report.errors), now)
-    out = apply(tree, snap.sha, now=now)
+        raise _failed(f"{sha[:12]}: " + "; ".join(report.errors), now)
+    out = apply(tree, sha, now=now, files=texts)
     out["warnings"] = report.warnings
     return out
 

@@ -2,11 +2,18 @@
 
 - the initial commit: the template (deploy/supply-chain-policy) and one component file per
   learned tool (`purpose` / `owner` TODO, no decisions: the ratchet is the baseline);
+Each proposal is one pull request, opened once: an open one is never rewritten (people may be
+editing it) and is closed when nothing is left to propose.
+
 - `renewals/<component>`: a decision expiring within `RENEW_DAYS` whose finding is still
   present gets its `expires` moved, reason and owner kept;
 - `proposals/<component>`: undecided findings that would block a release, as entries with
   `reason: TODO` (the repository's check fails until Security writes it), in a draft PR;
-- `proposals/learned-sources`: component files for tools learned since (learning mode only).
+- `sources/<tool>`: the component file of a tool learned since, one PR per tool (learning
+  mode only).
+
+Pull mode: `run()` opens them through core.policy_repo. Push mode: `for_commit()` answers them
+to the repository's workflow, which opens them (scripts/kp_policy.py).
 
 Edits keep a file's text: an entry is inserted, or a value replaced, at its position in the
 file (yaml.compose marks), so comments and order stay as Security wrote them.
@@ -214,8 +221,12 @@ class Proposal:
     changes: dict[str, bytes]
     draft: bool = False
 
+    def as_dict(self) -> dict:
+        return {"branch": self.branch, "title": self.title, "body": self.body, "draft": self.draft,
+                "files": {path: content.decode("utf-8") for path, content in sorted(self.changes.items())}}
 
-PREFIXES = ("renewals/", "proposals/")
+
+PREFIXES = ("renewals/", "proposals/", "sources/")
 RECENT_DAYS = 30
 
 
@@ -331,14 +342,16 @@ def learned_sources(files: dict[str, bytes], rules) -> list[Proposal]:
     if not rules.learning:
         return []
     new = learned_files(learning.learned(listed=rules), existing=files)
-    if not new:
-        return []
-    return [Proposal(
-        branch="proposals/learned-sources", title=f"Learned sources: {len(new)} tool(s)",
-        body="Tools KubePosture saw running, or asked about at the gate, with no component file. "
-             "Fill `purpose` and `owner`, fix `TODO` sources, and delete what should not run.\n\n"
-             + "\n".join(f"- `{p}`" for p in sorted(new)) + "\n\nProposed by KubePosture (`propose_policy`).",
-        changes=new)]
+    out = []
+    for path, content in sorted(new.items()):
+        tool = Path(path).stem
+        out.append(Proposal(
+            branch=f"sources/{tool}", title=f"{tool}: allow its sources",
+            body=f"KubePosture saw `{tool}` running, or was asked about it at the gate, and no component file "
+                 "lists it. Fill `purpose` and `owner`, fix `TODO` sources, and merge; or close this if it "
+                 "should not run.\n\nProposed by KubePosture.",
+            changes={path: content}))
+    return out
 
 
 def plan(files: dict[str, bytes], rules, limits: dict, *, today: date | None = None, now=None) -> list[Proposal]:
@@ -348,28 +361,78 @@ def plan(files: dict[str, bytes], rules, limits: dict, *, today: date | None = N
             *learned_sources(files, rules)]
 
 
+class NotSynced(Exception):
+    """Push mode: no commit received yet, or another than the one asked about."""
+
+    def __init__(self, message: str, synced: str = ""):
+        super().__init__(message)
+        self.synced = synced
+
+
+def for_commit(sha: str, *, today: date | None = None, now=None) -> dict:
+    """Push mode: the proposals for commit `sha`, which must be the one in force (pushed just before),
+    so that each changed file is that commit's file with the change."""
+    from core import policy
+
+    state = policy.state()
+    if state is None or not state.sha:
+        raise NotSynced("no commit received yet: push the policy first")
+    if state.sha != sha:
+        raise NotSynced(f"{sha[:12]} is not the commit in force ({state.sha[:12]}): push it first", state.sha)
+    files = {path: text.encode("utf-8") for path, text in (state.files or {}).items()}
+    limits = dict(state.max_days) if state.max_days else {}
+    found = plan(files, policy.current(), limits, today=today, now=now)
+    return {"sha": state.sha, "mode": state.mode, "prefixes": list(PREFIXES), "proposals": [p.as_dict() for p in found]}
+
+
+MAX_NEW = 10
+
+
+def apply(repo, found: list[dict], prefixes=PREFIXES, *, max_new: int = MAX_NEW, dry_run: bool = False,
+          dispatch: str = "") -> dict:
+    """Open a PR for each proposal (`Proposal.as_dict()`) not open yet, at most `max_new` per run (the
+    rest wait for the next run); never rewrite an open one, since people may be editing it; close the
+    open ones of `prefixes` with nothing left to propose. `dispatch`: a workflow started on each new
+    branch (the repository's check, which a workflow's own commits do not start)."""
+    from core import policy_repo as pr
+
+    open_ = {p.branch: p for prefix in prefixes for p in repo.open_prs(prefix)}
+    wanted = {p["branch"] for p in found}
+    opened, kept, waiting, closed = [], [], [], []
+    for p in found:
+        branch = p["branch"]
+        if branch in open_:
+            kept.append({"branch": branch, "url": open_[branch].url})
+            continue
+        if len(opened) >= max_new:
+            waiting.append(branch)
+            continue
+        if dry_run:
+            opened.append({"branch": branch, "title": p["title"], "files": sorted(p["files"]), "draft": p["draft"]})
+            continue
+        try:
+            made = repo.open_or_update_pr(branch=branch, title=p["title"], body=p["body"], draft=p["draft"],
+                                          changes={path: text.encode("utf-8") for path, text in p["files"].items()})
+        except pr.NoChange:
+            continue
+        opened.append({"branch": branch, "title": p["title"], "url": made.url, "draft": p["draft"]})
+        if dispatch:
+            repo.dispatch(dispatch, branch)
+    for branch in sorted(set(open_) - wanted):
+        if not dry_run:
+            repo.close_pr(branch, "Nothing left to propose: closed by KubePosture.")
+        closed.append(branch)
+    return {"opened": opened, "kept": kept, "waiting": waiting, "closed": closed}
+
+
 def run(repo, *, today: date | None = None, now=None, dry_run: bool = False) -> dict:
-    """Open or update one PR per proposal; close those with nothing left to propose."""
+    """Pull mode: open one PR per proposal (core.proposals.apply); close those with nothing left to propose."""
     from core import policy
 
     snap = repo.read()
     if snap is None:
-        return {"opened": [], "closed": [], "empty": True}
+        return {"opened": [], "kept": [], "waiting": [], "closed": [], "empty": True}
     state = policy.state()
     limits = dict(state.max_days) if state and state.max_days else {}
-    proposals = plan(snap.files, policy.current(), limits, today=today, now=now)
-    wanted = {p.branch for p in proposals}
-    opened, closed = [], []
-    for p in proposals:
-        if dry_run:
-            opened.append({"branch": p.branch, "title": p.title, "files": sorted(p.changes), "draft": p.draft})
-            continue
-        pr = repo.open_or_update_pr(branch=p.branch, title=p.title, body=p.body, changes=dict(p.changes), draft=p.draft)
-        opened.append({"branch": p.branch, "title": p.title, "url": pr.url, "created": pr.created, "draft": p.draft})
-    for prefix in PREFIXES:
-        for pr in repo.open_prs(prefix):
-            if pr.branch not in wanted:
-                if not dry_run:
-                    repo.close_pr(pr.branch, "Nothing left to propose: closed by KubePosture.")
-                closed.append(pr.branch)
-    return {"opened": opened, "closed": closed}
+    found = plan(snap.files, policy.current(), limits, today=today, now=now)
+    return apply(repo, [p.as_dict() for p in found], dry_run=dry_run)

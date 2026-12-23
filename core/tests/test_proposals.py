@@ -124,7 +124,8 @@ def test_init_with_nothing_learned_keeps_components_dir(tmp_path):
 
 
 @pytest.mark.django_db
-def test_init_commits_once_to_an_empty_repository(monkeypatch, capsys):
+def test_init_commits_once_to_an_empty_repository(monkeypatch, settings, capsys):
+    settings.POLICY_REPO_URL = ""
     repo = pr.MemoryRepo()
     monkeypatch.setattr(pr, "from_settings", lambda **kw: repo)
     _learn("api", "image", "ghcr.io/up/api")
@@ -135,6 +136,9 @@ def test_init_commits_once_to_an_empty_repository(monkeypatch, capsys):
         call_command("init_policy_repo")
     monkeypatch.setattr(pr, "from_settings", lambda **kw: None)
     with pytest.raises(CommandError, match="POLICY_REPO_URL"):
+        call_command("init_policy_repo")
+    settings.POLICY_REPO_URL = "https://github.com/example/supply-chain-policy"   # push mode
+    with pytest.raises(CommandError, match="push mode"):
         call_command("init_policy_repo")
 
 
@@ -172,9 +176,11 @@ def test_a_blocking_finding_gets_a_draft_updated_in_place_and_closed_when_decide
     pr_ = next(iter(repo.prs.values()))
     text = repo.files("proposals/api")["components/api.yaml"].decode()
     assert "reason: TODO" in text and "CVE-2026-0001" in text and text.startswith(API)
-    # Again: the same PR, updated in place.
-    proposals.run(repo)
-    assert len(repo.prs) == 1 and pr_.state == "open"
+    # Again: the same PR, left as it is (people may be editing it).
+    head = repo.refs["proposals/api"]
+    out = proposals.run(repo)
+    assert out["opened"] == [] and [p["branch"] for p in out["kept"]] == ["proposals/api"]
+    assert len(repo.prs) == 1 and pr_.state == "open" and repo.refs["proposals/api"] == head
     # Security writes the reason and merges; the sync brings the decision; nothing is left to propose.
     soon = (timezone.localdate() + timedelta(days=10)).isoformat()
     repo.push({"components/api.yaml": (API + "decisions:\n  - id: CVE-2026-0001\n    package: pkg:deb/debian/openssl\n"
@@ -208,17 +214,23 @@ def test_learned_sources_only_in_learning():
     policy.sync(repo)
     _learn("api", "image", "ghcr.io/up/api")                       # listed already
     _learn("vector", "image", "docker.io/timberio/vector")
+    _learn("cert-manager", "image", "quay.io/jetstack/cert-manager-controller")
     out = proposals.run(repo)
-    assert [p["branch"] for p in out["opened"]] == ["proposals/learned-sources"]
-    assert set(repo.files("proposals/learned-sources")) - set(repo.files()) == {"components/vector.yaml"}
+    assert [p["branch"] for p in out["opened"]] == ["sources/cert-manager", "sources/vector"]   # one PR per tool
+    assert set(repo.files("sources/vector")) - set(repo.files()) == {"components/vector.yaml"}
+    assert set(repo.files("sources/cert-manager")) - set(repo.files()) == {"components/cert-manager.yaml"}
     repo.push({"policy.yaml": b"gate: {mode: enforce}\n"}, "enforce")
     policy.sync(repo)
     out = proposals.run(repo)
-    assert out["opened"] == [] and out["closed"] == ["proposals/learned-sources"]
+    assert out["opened"] == [] and out["closed"] == ["sources/cert-manager", "sources/vector"]
 
 
 @pytest.mark.django_db
 def test_propose_command(monkeypatch, settings, capsys):
+    settings.POLICY_REPO_URL = "https://github.com/example/supply-chain-policy"
+    settings.POLICY_REPO_CREDENTIALS_DIR = ""
+    call_command("propose_policy")
+    assert "push mode" in capsys.readouterr().out
     settings.POLICY_REPO_URL = ""
     monkeypatch.setattr(pr, "from_settings", lambda **kw: None)
     call_command("propose_policy")
@@ -230,9 +242,11 @@ def test_propose_command(monkeypatch, settings, capsys):
     monkeypatch.setattr(pr, "from_settings", lambda **kw: repo)
     _learn("vector", "image", "docker.io/timberio/vector")
     call_command("propose_policy", "--dry-run")
-    assert "would open or update proposals/learned-sources" in capsys.readouterr().out and not repo.prs
+    assert "would open sources/vector" in capsys.readouterr().out and not repo.prs
     call_command("propose_policy")
-    assert "opened or updated proposals/learned-sources" in capsys.readouterr().out and repo.prs
+    assert "opened sources/vector" in capsys.readouterr().out and repo.prs
+    call_command("propose_policy")
+    assert "open already, left as it is: sources/vector" in capsys.readouterr().out
 
     class Down(pr.MemoryRepo):
         def read(self):

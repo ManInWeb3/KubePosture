@@ -327,10 +327,14 @@ KUBEPOSTURE_PUBLIC_URL = env.str("KUBEPOSTURE_PUBLIC_URL", default="")
 POLICY_REPO_URL = env.str("POLICY_REPO_URL", default="")
 POLICY_REPO_REF = env.str("POLICY_REPO_REF", default="main")
 # A mounted Secret: `token` (a fine-grained token), or `app-id`, `installation-id` and `private-key` (a GitHub App).
+# Set: KubePosture pulls the repository and opens proposals itself. Empty: the repository pushes (push mode).
 POLICY_REPO_CREDENTIALS_DIR = env.str("POLICY_REPO_CREDENTIALS_DIR", default="")
 # GitHub's API; another for GitHub Enterprise Server (https://<host>/api/v3).
 POLICY_REPO_API_URL = env.str("POLICY_REPO_API_URL", default="https://api.github.com")
 POLICY_REPO_HTTP_TIMEOUT = env.int("POLICY_REPO_HTTP_TIMEOUT", default=20)
+# Without credentials KubePosture reads nothing: the repository's workflow pushes each commit
+# (POST /api/v1/gate/policy/snapshot/, an identity of scope policy). The largest push accepted.
+POLICY_PUSH_MAX_BODY_BYTES = env.int("POLICY_PUSH_MAX_BODY_BYTES", default=16 * 1024 * 1024)
 
 # ── Security (production) ───────────────────────────────────────
 

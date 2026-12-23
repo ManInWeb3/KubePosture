@@ -29,7 +29,7 @@
         },
         "needsPolicyRepo": {
           "default": false,
-          "description": "Rendered only when supplyChainPolicy.repo is set.",
+          "description": "Rendered only in pull mode: supplyChainPolicy.repo and existingSecret set.",
           "type": "boolean"
         },
         "resources": {
@@ -820,7 +820,7 @@
     },
     "supplyChainPolicy": {
       "additionalProperties": false,
-      "description": "The supply-chain policy repository: the release rule (mode, allowed\nsources, accepted findings, quarantine profiles), synced by the\nsyncPolicy CronJob; proposals opened by proposePolicy.\ndocs/supply-chain-policy.md.",
+      "description": "The supply-chain policy repository: the release rule (mode, allowed\nsources, accepted findings, quarantine profiles). Push mode (no\nexistingSecret): the repository's workflow sends each commit and opens the\nproposals, through a `policy` identity in trustedIdentities. Pull mode\n(existingSecret): the syncPolicy and proposePolicy CronJobs.\ndocs/supply-chain-policy.md.",
       "properties": {
         "apiUrl": {
           "default": "https://api.github.com",
@@ -831,7 +831,7 @@
         },
         "existingSecret": {
           "default": "",
-          "description": "A Secret holding a GitHub App (`app-id`, `installation-id`,\n`private-key`) or a fine-grained token (`token`), scoped to that one\nrepository: read, and Contents + Pull requests write for proposals.\nMounted as files on the web pods and the CronJobs.",
+          "description": "Pull mode: a Secret holding a GitHub App (`app-id`, `installation-id`,\n`private-key`) or a fine-grained token (`token`), scoped to that one\nrepository: read, and Contents + Pull requests write for proposals.\nMounted as files on the web pods and the CronJobs. Empty: push mode.",
           "title": "existingSecret",
           "type": "string"
         },
@@ -844,7 +844,7 @@
         },
         "repo": {
           "default": "",
-          "description": "`https://github.com/\u003corg\u003e/\u003crepo\u003e`; empty = no repository, the gate stays in learning mode.",
+          "description": "`https://github.com/\u003corg\u003e/\u003crepo\u003e`; empty = no repository, the gate stays in learning mode.\nPush mode: only pushes from this repository's `ref` are taken.",
           "pattern": "^(https://[^/@\\s]+/[^/\\s]+/[^/\\s]+)?$",
           "title": "repo",
           "type": "string"
@@ -878,7 +878,7 @@
       "type": "array"
     },
     "trustedIdentities": {
-      "description": "OIDC identities allowed to call ingest (a cluster's ServiceAccount\ntoken, bound to that cluster) or gate (a CI job): the only way in for an\nimporter or a pipeline, there are no static tokens. Synced by the setup\nJob; the list is the whole truth, an identity removed here is deleted.\n`jwks` holds the issuer's keys when they are not published\n(`kubectl get --raw /openid/v1/jwks`). docs/components.md#workload-identity.",
+      "description": "OIDC identities allowed to call ingest (a cluster's ServiceAccount\ntoken, bound to that cluster), gate (a CI job) or policy (the policy\nrepository's workflow, push mode; `may_record` to push the policy): the only\nway in for an importer or a pipeline, there are no static tokens. Synced by the setup\nJob; the list is the whole truth, an identity removed here is deleted.\n`jwks` holds the issuer's keys when they are not published\n(`kubectl get --raw /openid/v1/jwks`). docs/components.md#workload-identity.",
       "items": {
         "properties": {
           "audience": {
@@ -920,7 +920,8 @@
           "scope": {
             "enum": [
               "ingest",
-              "gate"
+              "gate",
+              "policy"
             ],
             "type": "string"
           },

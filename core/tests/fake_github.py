@@ -44,6 +44,7 @@ class FakeGitHub:
         self.token_requests: list[dict] = []                          # bodies of access_tokens calls
         self.requests: list[tuple[str, str, dict, bytes | None]] = []
         self.fail: list[int] = []
+        self.dispatched: list[tuple[str, str]] = []                   # (workflow, ref)
         self.truncate_trees = False
         self._serial = 0
         r = rf"/repos/{re.escape(owner)}/{re.escape(repo)}"
@@ -64,6 +65,7 @@ class FakeGitHub:
             ("POST", rf"{r}/pulls", self._post_pull),
             ("PATCH", rf"{r}/pulls/(?P<n>\d+)", self._patch_pull),
             ("POST", rf"{r}/issues/(?P<n>\d+)/comments", self._post_comment),
+            ("POST", rf"{r}/actions/workflows/(?P<workflow>[^/]+)/dispatches", self._dispatch),
         ]
 
     # ── Helpers for tests ──
@@ -329,6 +331,13 @@ class FakeGitHub:
             return self._reply(422, {"message": "Update is not a fast forward"})
         self.refs[branch] = sha
         return self._reply(200, {"ref": f"refs/heads/{branch}", "object": {"sha": sha, "type": "commit"}})
+
+    def _dispatch(self, *, workflow, payload, **_):
+        ref = str(payload.get("ref", ""))
+        if ref not in self.refs:
+            return self._reply(422, {"message": f"No ref found for: {ref}"})
+        self.dispatched.append((workflow, ref))
+        return self._reply(204)
 
     def _delete_ref(self, *, branch, **_):
         if branch not in self.refs:

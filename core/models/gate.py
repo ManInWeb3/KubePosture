@@ -3,7 +3,7 @@
 `TrustedIdentity`: an OIDC workload identity KubePosture accepts, declared from
 configuration only (`manage.py sync_trusted_identities` owns every row):
 a Kubernetes service account of one cluster for the ingest API, or a CI job
-(GitHub Actions) for the gate API.
+(GitHub Actions) for the gate API, the policy repository's workflow for the policy API.
 
 `CandidateRelease` → `CandidateImage` → `CandidateFinding`: a version a mirror
 or CI pipeline asked about before letting it in ("what could be deployed
@@ -20,6 +20,7 @@ class TrustedIdentity(models.Model):
     class Scope(models.TextChoices):
         INGEST = "ingest", "Ingest API (an importer)"
         GATE = "gate", "Gate API (a CI pipeline)"
+        POLICY = "policy", "Policy API (the policy repository's workflow)"
 
     name = models.CharField(max_length=120, unique=True)
     scope = models.CharField(max_length=16, choices=Scope.choices)
@@ -38,7 +39,8 @@ class TrustedIdentity(models.Model):
         help_text="Ingest: the only cluster this identity may write; one with no cluster writes nothing.",
     )
     may_record = models.BooleanField(
-        default=False, help_text="Gate: may record verdicts (otherwise dry runs and reports only).",
+        default=False,
+        help_text="Gate: may record verdicts (otherwise dry runs and reports only). Policy: may push the policy.",
     )
     jwks_url = models.CharField(
         max_length=512, blank=True,

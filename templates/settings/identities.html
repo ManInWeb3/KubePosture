@@ -21,9 +21,10 @@
   <div class="card-body py-2">
     <form method="get" class="d-flex gap-2 align-items-center">
       <select name="api" class="form-select form-select-sm" style="width:auto" aria-label="API">
-        <option value="">Both APIs</option>
+        <option value="">All APIs</option>
         <option value="ingest" {% if scope == "ingest" %}selected{% endif %}>Ingest</option>
         <option value="gate" {% if scope == "gate" %}selected{% endif %}>Gate</option>
+        <option value="policy" {% if scope == "policy" %}selected{% endif %}>Policy</option>
       </select>
       <button type="submit" class="btn btn-sm btn-outline-secondary">Filter</button>
       {% if scope %}<a href="{% url 'identity-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>{% endif %}

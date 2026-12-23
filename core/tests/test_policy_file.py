@@ -79,7 +79,7 @@ def test_template_passes_its_own_check():
 
 def test_template_workflow_runs_check_policy():
     wf = yaml.safe_load((TEMPLATE / ".github" / "workflows" / "check.yml").read_text())
-    assert set(wf[True]) == {"pull_request", "pull_request_review", "push"}  # `on` reads as True in YAML 1.1
+    assert set(wf[True]) == {"pull_request", "pull_request_review", "push", "workflow_dispatch"}  # `on` is True in YAML 1.1
     assert wf["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert re.fullmatch(r"ghcr\.io/maninweb3/kubeposture:\d+\.\d+\.\d+", wf["env"]["KUBEPOSTURE_IMAGE"])
     steps = wf["jobs"]["policy"]["steps"]

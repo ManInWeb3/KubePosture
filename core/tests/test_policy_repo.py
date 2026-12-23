@@ -603,8 +603,7 @@ def test_from_settings(settings, tmp_path):
     assert from_settings() is None
     settings.POLICY_REPO_URL = URL
     settings.POLICY_REPO_CREDENTIALS_DIR = ""
-    with pytest.raises(CredentialsError, match="POLICY_REPO_CREDENTIALS_DIR is not"):
-        from_settings()
+    assert from_settings() is None                  # push mode: KubePosture reads nothing itself
     settings.POLICY_REPO_CREDENTIALS_DIR = str(tmp_path / "missing")
     with pytest.raises(CredentialsError, match="does not exist"):
         from_settings()
@@ -697,3 +696,26 @@ def test_default_transport_is_urllib():
 
 def test_b64_roundtrip_helper():
     assert base64.b64decode(pr._b64(b"\x00\xff")) == b"\x00\xff"
+
+
+def test_dispatch_starts_a_workflow_on_a_branch():
+    repo, fake = github()
+    fake.seed({"policy.yaml": b"gate: {mode: learning}\n"})
+    repo.open_or_update_pr(branch="sources/a", title="a", body="b", changes={"components/a.yaml": b"purpose: a\n"})
+    repo.dispatch("check.yml", "sources/a")
+    assert fake.dispatched == [("check.yml", "sources/a")]
+    with pytest.raises(PolicyRepoError, match="HTTP 422"):
+        repo.dispatch("check.yml", "sources/none")
+    with pytest.raises(PolicyRepoError, match="a file name"):
+        repo.dispatch("../check.yml", "sources/a")
+    with pytest.raises(PolicyRepoError, match="not a valid branch"):
+        repo.dispatch("check.yml", "../main")
+
+
+def test_no_change_is_its_own_error(provider):
+    repo = provider.repo
+    repo.init_commit({"policy.yaml": b"gate: {mode: learning}\n"}, "first")
+    from core.policy_repo import NoChange
+
+    with pytest.raises(NoChange):
+        repo.open_or_update_pr(branch="sources/a", title="a", body="b", changes={"policy.yaml": b"gate: {mode: learning}\n"})

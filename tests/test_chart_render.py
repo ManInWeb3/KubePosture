@@ -219,13 +219,28 @@ def test_policy_repository_reaches_every_pod_with_its_secret():
             assert {"name": "policy-repo", "mountPath": "/etc/kubeposture/policy-repo", "readOnly": True} in c["volumeMounts"]
 
 
-def test_policy_repository_without_a_secret_reads_nothing_mounted():
-    objs = _render(REPO)
-    assert ("CronJob", "ci-kubeposture-propose-policy") not in objs      # off by default
+def test_policy_repository_without_a_secret_is_push_mode():
+    objs = _render(REPO, "cronJobs.proposePolicy.enabled=true")
+    # The repository's workflow pushes and opens the proposals: no CronJob, no credential.
+    assert not {("CronJob", "ci-kubeposture-sync-policy"), ("CronJob", "ci-kubeposture-propose-policy")} & set(objs)
     for _, spec in _pods(objs):
         assert not [v for v in spec["volumes"] if v["name"] == "policy-repo"]
         for c in spec["containers"]:
-            assert "POLICY_REPO_CREDENTIALS_DIR" not in {e["name"] for e in c["env"]}
+            env = {e["name"]: e.get("value") for e in c["env"]}
+            assert "POLICY_REPO_CREDENTIALS_DIR" not in env
+            assert env["POLICY_REPO_URL"] == "https://github.com/example/supply-chain-policy"
+
+
+def test_a_policy_identity_renders_and_a_bad_scope_is_refused():
+    identity = ("trustedIdentities[0].name=policy-repo,trustedIdentities[0].scope={},"
+                "trustedIdentities[0].issuer=https://token.actions.githubusercontent.com,"
+                "trustedIdentities[0].audience=kubeposture-gate,"
+                "trustedIdentities[0].subject=repo:o/supply-chain-policy:ref:refs/heads/main,"
+                "trustedIdentities[0].may_record=true")
+    objs = _render(identity.format("policy"))
+    assert "scope: policy" in objs[("ConfigMap", "ci-kubeposture-trusted-identities")]["data"]["identities.yaml"]
+    with pytest.raises(subprocess.CalledProcessError):
+        _render(identity.format("admin"))
 
 
 @pytest.mark.parametrize("bad", ["supplyChainPolicy.repo=git@github.com:o/r.git", "supplyChainPolicy.repo=https://u:p@github.com/o/r",

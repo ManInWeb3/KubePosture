@@ -11,7 +11,7 @@
 - [JWT proxy auth](auth-jwt-proxy.md) — running behind an authenticating reverse proxy.
 - [CVE triage over MCP](cve-triage.md) — units, facts, suggested class, answers, paste-ready decisions.
 - [Release gate](gate.md) — CI asks before a release ships: scoring in the target context, candidates, fix location and ETA.
-- [Supply-chain policy repository](supply-chain-policy.md) — the rule and decisions in git: access, learning → first commit → enforce, quarantine, CI callers, upgrading to 0.7.0.
+- [Supply-chain policy repository](supply-chain-policy.md) — the rule and decisions in git: push mode (the repository's workflow) or pull mode, learning → first proposals → enforce, quarantine, CI callers, upgrading.
 - [Components and workload identity](components.md) — web / ingest / gate split, the metrics port, password login, OIDC workload identity, roles from configuration.
 
 ## Design (not implemented)

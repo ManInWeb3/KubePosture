@@ -17,7 +17,7 @@ from pathlib import Path
 
 from django.core.management.base import CommandError
 
-from core import learning, proposals
+from core import learning, policy, proposals
 from core import policy_repo as pr
 from core.management.base import KubePostureCommand
 
@@ -43,6 +43,9 @@ class Command(KubePostureCommand):
             return
         try:
             repo = pr.from_settings()
+            if repo is None and policy.configured():
+                raise CommandError("push mode (no supplyChainPolicy.existingSecret): the repository's workflow opens the first proposals: "
+                                   "create the repository from the template, or use --out")
             if repo is None:
                 raise CommandError("POLICY_REPO_URL is not set: use --out, or configure supplyChainPolicy")
             if not repo.is_empty():
